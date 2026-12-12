@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { transferRates, type TrafficSample } from '../traffic';
 import type { Messages } from '../messages';
 import type { ConnectOptions, VpnAction, VpnState, VpnStats, VpnProfile } from '../types';
 import { isAuthenticationError, localizeConnectionError } from '../errors';
@@ -50,6 +51,7 @@ export function useVpnConnection(
   });
   const actionPending = useRef(false);
   const operationVersion = useRef(0);
+  const previousSample = useRef<TrafficSample | null>(null);
   const sessionCredentials = useRef<ConnectOptions | null>(null);
   const attemptedCredentials = useRef<ConnectOptions | null>(null);
   const credentialsLoaded = useRef<Promise<void> | null>(null);
@@ -67,6 +69,7 @@ export function useVpnConnection(
   useEffect(() => {
     let active = true;
     operationVersion.current += 1;
+    previousSample.current = null;
     sessionCredentials.current = null;
     setConnectedUsername('');
     attemptedCredentials.current = null;
@@ -136,7 +139,19 @@ export function useVpnConnection(
           }
         }
       }
+      const sample =
+        data.state === 'CONNECTED' && data.metricsAvailable
+          ? {
+              at: performance.now(),
+              uptime: data.uptime,
+              bytesIn: data.bytesIn,
+              bytesOut: data.bytesOut,
+            }
+          : null;
+      const rates = transferRates(previousSample.current, sample);
+      previousSample.current = sample;
       setStats({
+        rates,
         uptime: data.uptime,
         bytesIn: data.bytesIn,
         bytesOut: data.bytesOut,
@@ -148,8 +163,11 @@ export function useVpnConnection(
       });
       setStatusError(lastError || connectionErrorOverride.current);
     } catch {
-      if (version === operationVersion.current && !actionPending.current)
+      if (version === operationVersion.current && !actionPending.current) {
+        previousSample.current = null;
+        setStats((current) => ({ ...current, rates: undefined }));
         setStatusError(t.statusFailed);
+      }
     }
   }, [t, profile?.id, profile?.requiresAuth]);
 
@@ -196,6 +214,7 @@ export function useVpnConnection(
     }
     actionPending.current = true;
     operationVersion.current += 1;
+    previousSample.current = null;
     if (!automatic) sessionCredentials.current = null;
     attemptedCredentials.current = {
       ...options,
@@ -242,6 +261,7 @@ export function useVpnConnection(
     if (actionPending.current || !window.vpn) return false;
     actionPending.current = true;
     operationVersion.current += 1;
+    previousSample.current = null;
     attemptedCredentials.current = null;
     setAction(status === 'CONNECTING' ? 'cancelling' : 'disconnecting');
     setBusy(true);

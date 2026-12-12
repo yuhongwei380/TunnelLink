@@ -1,3 +1,22 @@
+.metric-label:has(.transfer-rate) {
+  flex-wrap: wrap;
+}
+.transfer-rate {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.transfer-rate.teal {
+  color: #087872;
+}
+.transfer-rate.blue {
+  color: #2563cc;
+}
+
 /* Only the workspace content scrolls. Keep the copyright below it. */
 .workspace > .workspace-footer {
   display: flex;

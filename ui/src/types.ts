@@ -17,6 +17,7 @@ export type CommandResult = {
 };
 
 export type VpnStats = {
+  rates?: { download: number; upload: number };
   uptime: number;
   bytesIn: number;
   bytesOut: number;
@@ -29,7 +30,7 @@ export type VpnStats = {
 
 export type VpnStatus = Omit<
   VpnStats,
-  'metricsAvailable' | 'assignedIp' | 'gatewayAddress' | 'vpnDns'
+  'rates' | 'metricsAvailable' | 'assignedIp' | 'gatewayAddress' | 'vpnDns'
 > & {
   activeProfileId?: string | null;
   activeProfileRevision?: string | null;

@@ -227,8 +227,9 @@ export function ConnectionOverview({
             <div className="metric-card">
               <div className="metric-label">
                 <span>{t.download}</span>
-                <span className="metric-icon teal">
-                  <ArrowDownLeft size={18} />
+                <span className="transfer-rate teal" title={t.downloadSpeed}>
+                  <ArrowDownLeft size={14} aria-hidden />
+                  {connected && stats.rates ? `${formatBytes(stats.rates.download)}/s` : '—'}
                 </span>
               </div>
               <strong>
@@ -249,8 +250,9 @@ export function ConnectionOverview({
             <div className="metric-card">
               <div className="metric-label">
                 <span>{t.upload}</span>
-                <span className="metric-icon blue">
-                  <ArrowUpRight size={18} />
+                <span className="transfer-rate blue" title={t.uploadSpeed}>
+                  <ArrowUpRight size={14} aria-hidden />
+                  {connected && stats.rates ? `${formatBytes(stats.rates.upload)}/s` : '—'}
                 </span>
               </div>
               <strong>
