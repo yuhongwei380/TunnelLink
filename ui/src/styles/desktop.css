@@ -1,5 +1,16 @@
-/* Cards and copyright follow the content in the compact desktop window.
-   Shorter viewports scroll the workspace. */
+/* Only the workspace content scrolls. Keep the copyright below it. */
+.workspace > .workspace-footer {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: center;
+  background: #f6f8fc;
+  color: #617086;
+  padding: 8px 16px 14px;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
 @media (min-width: 561px) {
   .app-header {
     flex-basis: 64px;
@@ -92,11 +103,6 @@
   }
   .profile-panel .profile-toolbar-actions {
     margin-left: auto;
-  }
-  .profile-select-trigger {
-    min-height: 40px;
-    padding: 8px 10px;
-    font-size: 13px;
   }
   .connection-page {
     flex: 0 0 auto;
@@ -279,9 +285,23 @@
   }
   .connection-page .details-card-main .gateway-net {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
     margin-top: 8px;
+  }
+  .connection-page .details-card.is-connected .gateway-net {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.52fr) minmax(0, 1fr);
+  }
+  @media (max-width: 779px) {
+    .connection-page .details-card.is-connected .gateway-net {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .connection-page .details-card-main .gateway-net-item strong {
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .connection-page .details-card-main .gateway-net-item {
     flex-direction: column;
@@ -343,18 +363,6 @@
     font-weight: 400;
     letter-spacing: 0;
   }
-  .connection-page .workspace-footer {
-    display: flex;
-    flex: 0 0 auto;
-    min-height: 0;
-    margin-top: 0;
-    padding: 0;
-  }
-  .connection-page .workspace-copyright {
-    color: #617086;
-    font-size: 11px;
-    line-height: 1.4;
-  }
 }
 
 @media (min-width: 561px) and (max-height: 540px) {
@@ -388,12 +396,5 @@
   .connection-page .connection-account-row {
     justify-content: flex-start;
     margin-top: 12px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .profile-select-chevron,
-  .profile-select-option {
-    transition: none;
   }
 }

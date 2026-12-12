@@ -133,6 +133,7 @@
   gap: 5px;
   width: auto;
   min-width: 68px;
+  min-height: 34px;
   height: 34px;
   margin: -1px 0 -1px -1px;
   padding: 0 9px 0 10px;
@@ -154,58 +155,6 @@
   z-index: 1;
   outline: 2px solid #6e9dff;
   outline-offset: -2px;
-}
-.logs-dialog .logs-range-button svg {
-  transition: transform 160ms ease;
-}
-.logs-dialog .logs-range-button svg.is-open {
-  transform: rotate(180deg);
-}
-.logs-dialog .logs-range-menu {
-  position: absolute;
-  top: calc(100% + 7px);
-  left: 0;
-  z-index: 8;
-  display: grid;
-  gap: 3px;
-  min-width: 142px;
-  padding: 6px;
-  border: 1px solid #dce5f1;
-  border-radius: 10px;
-  background: #fbfdff;
-  box-shadow:
-    0 12px 28px #1d355726,
-    0 2px 5px #1d35570d;
-  animation: log-range-menu-in 150ms ease-out;
-}
-.logs-dialog .logs-range-menu-label {
-  padding: 5px 8px 4px;
-  color: #7b8da5;
-  font-size: 11px;
-  font-weight: 650;
-}
-.logs-dialog .logs-toolbar .logs-range-menu button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  width: 100%;
-  height: 34px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 7px;
-  color: #425b7a;
-  background: transparent;
-  font-size: 12.5px;
-  font-weight: 550;
-}
-.logs-dialog .logs-toolbar .logs-range-menu button:hover,
-.logs-dialog .logs-toolbar .logs-range-menu button[aria-checked='true'] {
-  color: #155eef;
-  background: #edf4ff;
-}
-.logs-dialog .logs-range-menu button svg {
-  flex-shrink: 0;
 }
 .logs-dialog .logs-toolbar .logs-export-button {
   display: inline-flex;

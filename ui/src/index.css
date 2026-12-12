@@ -83,16 +83,47 @@ button:focus:not(:focus-visible) {
   color: #113b80;
   background: #dceaff;
 }
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-thumb {
-  background: #c5cfdd;
-  border-radius: 6px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #9caec3;
+/* Keep a generous drag target around the narrow visible thumb. */
+@media (forced-colors: none) {
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-track:vertical {
+    margin-block: 5px;
+  }
+  ::-webkit-scrollbar-track:horizontal {
+    margin-inline: 5px;
+  }
+  dialog::-webkit-scrollbar-track:vertical {
+    margin-block: 12px;
+  }
+  dialog::-webkit-scrollbar-track:horizontal {
+    margin-inline: 12px;
+  }
+  ::-webkit-scrollbar-thumb {
+    min-width: 32px;
+    min-height: 32px;
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: #a6bad4 padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: #658ab9;
+  }
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--primary);
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: #a6bad4 transparent;
+    }
+  }
 }
 input[type='search']::-webkit-search-cancel-button {
   display: none;
@@ -1558,9 +1589,46 @@ dialog::backdrop {
 .remember-label input {
   width: 16px;
   height: 16px;
-  accent-color: var(--primary);
+  appearance: none;
   margin: 0;
   flex-shrink: 0;
+  border: 1.5px solid #a9bddb;
+  border-radius: 5px;
+  background: var(--surface);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.remember-label:hover input:not(:disabled) {
+  border-color: var(--primary);
+}
+.remember-label input:checked {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+.remember-label input:checked::after {
+  content: '';
+  width: 5px;
+  height: 9px;
+  border: solid white;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.remember-label input:focus-visible {
+  outline: 3px solid #bdd5ff;
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  .remember-label input {
+    appearance: auto;
+  }
+  .remember-label input:checked::after {
+    content: none;
+  }
+}
+/* WebView2 adds a native reveal button after typing. Keep the accessible app toggle. */
+.auth-dialog input[type='password']::-ms-reveal {
+  display: none;
 }
 .remember-hint {
   margin: 0 0 14px 25px;
@@ -1632,42 +1700,6 @@ dialog::backdrop {
 }
 .about-dialog {
   max-width: min(600px, calc(100vw - 28px));
-}
-/* When a dialog does need to scroll (long error text, short screens),
-   keep the thumb inset inside the rounded card instead of hugging the
-   border, so it never looks like it spills out of the dialog. */
-.auth-dialog,
-.about-dialog,
-.install-dialog,
-.exit-dialog {
-  scrollbar-width: thin;
-  scrollbar-color: #c9d4e2 transparent;
-}
-.auth-dialog::-webkit-scrollbar,
-.about-dialog::-webkit-scrollbar,
-.install-dialog::-webkit-scrollbar,
-.exit-dialog::-webkit-scrollbar {
-  width: 10px;
-}
-.auth-dialog::-webkit-scrollbar-track,
-.about-dialog::-webkit-scrollbar-track,
-.install-dialog::-webkit-scrollbar-track,
-.exit-dialog::-webkit-scrollbar-track {
-  background: transparent;
-}
-.auth-dialog::-webkit-scrollbar-thumb,
-.about-dialog::-webkit-scrollbar-thumb,
-.install-dialog::-webkit-scrollbar-thumb,
-.exit-dialog::-webkit-scrollbar-thumb {
-  background: #c9d4e2;
-  border: 3px solid #fff;
-  border-radius: 999px;
-}
-.auth-dialog::-webkit-scrollbar-thumb:hover,
-.about-dialog::-webkit-scrollbar-thumb:hover,
-.install-dialog::-webkit-scrollbar-thumb:hover,
-.exit-dialog::-webkit-scrollbar-thumb:hover {
-  background: #9caec3;
 }
 .install-dialog {
   width: min(500px, calc(100vw - 28px));
@@ -2651,10 +2683,6 @@ dialog::backdrop {
 .connection-page .connection-error button {
   min-height: 34px;
 }
-.connection-page .workspace-footer {
-  flex: 0 0 30px;
-  min-height: 30px;
-}
 
 .logs-dialog {
   display: flex;
@@ -2860,9 +2888,6 @@ dialog::backdrop {
   .connection-page .details-grid {
     min-height: 112px;
   }
-  .connection-page .workspace-footer {
-    display: none;
-  }
 }
 @media (max-width: 700px) {
   .connection-page .details-grid {
@@ -3064,9 +3089,6 @@ dialog::backdrop {
   }
   .connection-page .connection-error button svg {
     width: 12px;
-  }
-  .connection-page .workspace-footer {
-    display: none;
   }
   .logs-dialog {
     width: calc(100vw - 20px);
@@ -3289,15 +3311,6 @@ dialog::backdrop {
 }
 .connection-page .tunnel-caption {
   display: none;
-}
-.connection-page .workspace-footer {
-  display: flex;
-  justify-content: center;
-}
-.connection-page .workspace-copyright {
-  color: #7b8798;
-  font-size: 10px;
-  text-align: center;
 }
 
 @media (max-width: 700px) {
@@ -3932,18 +3945,6 @@ dialog::backdrop {
   color: #2164db;
   background: transparent;
 }
-.connection-page .workspace-footer {
-  display: flex;
-  flex: 0 0 auto;
-  justify-content: center;
-  margin-top: auto;
-  padding: 18px 0 0;
-}
-.connection-page .workspace-copyright {
-  color: #777;
-  font-size: 14px;
-  text-align: center;
-}
 .connection-page .connection-error {
   flex: 0 0 auto;
 }
@@ -4098,12 +4099,6 @@ dialog::backdrop {
     min-height: 27px;
     font-size: 11px;
   }
-  .connection-page .workspace-footer {
-    padding-top: 12px;
-  }
-  .connection-page .workspace-copyright {
-    font-size: 10px;
-  }
 }
 
 /* The native desktop window is intentionally compact and cannot be resized. */
@@ -4241,12 +4236,6 @@ dialog::backdrop {
   .connection-page .details-card-footer .support-log-button {
     min-height: 16px;
     font-size: 9px;
-  }
-  .connection-page .workspace-footer {
-    padding-top: 3px;
-  }
-  .connection-page .workspace-copyright {
-    font-size: 8px;
   }
 }
 
@@ -4393,12 +4382,6 @@ dialog::backdrop {
     min-height: 28px;
     font-size: 13px;
   }
-  .connection-page .workspace-footer {
-    padding-top: 8px;
-  }
-  .connection-page .workspace-copyright {
-    font-size: 13px;
-  }
 }
 
 /* Fixed 400 × 800 portrait window rendered at 100% zoom (inner viewport
@@ -4527,13 +4510,6 @@ dialog::backdrop {
     min-height: 32px;
     font-size: 15px;
     color: #3c3c3c;
-  }
-  .connection-page .workspace-footer {
-    padding-top: 14px;
-  }
-  .connection-page .workspace-copyright {
-    font-size: 13px;
-    color: #5a5a5a;
   }
   .logs-dialog {
     width: calc(100vw - 16px);
@@ -4725,13 +4701,6 @@ dialog::backdrop {
     min-height: 30px;
     font-size: 14px;
     color: #3c3c3c;
-  }
-  .connection-page .workspace-footer {
-    padding-top: 10px;
-  }
-  .connection-page .workspace-copyright {
-    font-size: 12px;
-    color: #5a5a5a;
   }
   .logs-dialog .log-column-labels {
     grid-template-columns: 130px 72px minmax(0, 1fr);

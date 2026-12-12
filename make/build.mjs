@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import path from 'node:path';
+import { readEdition } from './lib/editions.mjs';
+import { updateRules } from './update-routing-rules.mjs';
 import fs from 'node:fs/promises';
 import { readFeatures } from './lib/client-features.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -22,6 +24,9 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const help = `Usage: node build.mjs [options]
 
   --platform windows|macos|auto  Build platform (default: detect current OS)
+  --edition employee|demo|developer|all  Build from custom-config/profiles
+  --update-rules               Refresh bundled China rules before building
+  --offline-rules              Use the bundled snapshot (default)
   --profile PATH               Private profile (default: custom-config/client.ovpn)
   --builtin-profile enabled|disabled  Include the built-in profile
   --profile-import enabled|disabled   Allow imported profiles
@@ -55,17 +60,35 @@ export async function runBuild(
   const platform = detectPlatform(options.platform);
   if (!options.prepareOnly) assertBuildHost(platform);
   console.log(`Detected build environment: ${platform} (${process.arch})`);
+  if ((options.edition || options.updateRules) && !localSource)
+    throw Error('Edition and routing options require local sources');
+  if (options.updateRules) await updateRules(root);
+  if (options.edition === 'all') {
+    const common = args.filter(
+      (v, i) =>
+        !v.startsWith('--edition=') &&
+        v !== '--edition' &&
+        args[i - 1] !== '--edition' &&
+        v !== '--update-rules',
+    );
+    for (const edition of ['employee', 'demo', 'developer'])
+      await runBuild([...common, '--edition', edition], { root, prepareEnvironment, localSource });
+    return;
+  }
+  const edition = options.edition ? await readEdition(root, options.edition) : null;
   const upstream = localSource
     ? { repository: 'local-working-tree', commit: 'working-tree' }
     : await loadUpstream(root);
-  const features = await readFeatures(root, options);
+  const features = edition?.features ?? (await readFeatures(root, options));
   if (!features.builtinProfile.enabled && options.profile)
     throw new Error('--profile conflicts with --builtin-profile=disabled.');
-  const profile = features.builtinProfile.enabled
-    ? await readProfile(
-        path.resolve(options.profile ?? path.join(root, 'custom-config/client.ovpn')),
-      )
-    : { contents: Buffer.alloc(0), sha256: null };
+  const profile =
+    edition?.profile ??
+    (features.builtinProfile.enabled
+      ? await readProfile(
+          path.resolve(options.profile ?? path.join(root, 'custom-config/client.ovpn')),
+        )
+      : { contents: Buffer.alloc(0), sha256: null });
   const branding = localSource
     ? await readBranding(path.join(root, 'custom-config/app-branding.json'))
     : null;
@@ -89,6 +112,7 @@ export async function runBuild(
           branding,
           logPrivacy,
           features,
+          routing: edition?.routing,
         })
       : await prepareSource({ root, platform, upstream, profile });
     if (!localSource)
@@ -97,6 +121,7 @@ export async function runBuild(
         JSON.stringify(features, null, 2),
       );
     prepared.clientFeatures = features;
+    prepared.edition = options.edition;
     console.log(
       `Source ready: ${prepared.sourceDir}\nSource revision: ${upstream.commit}\nPrivate profile replaced: resources/settings/client.ovpn`,
     );

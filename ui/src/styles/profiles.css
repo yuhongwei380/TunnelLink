@@ -178,106 +178,11 @@
   flex: 1;
   min-width: 160px;
 }
-.profile-select-trigger {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  min-height: 42px;
-  padding: 9px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--navy);
-  text-align: left;
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: var(--shadow);
-}
-.profile-select-trigger:hover:not(:disabled),
-.profile-select-trigger[aria-expanded='true'] {
-  border-color: #b3c9f4;
-  background: #f7faff;
-}
-.profile-select-trigger[aria-expanded='true'] {
-  box-shadow: 0 0 0 3px #155eef0b;
-}
-.profile-select-icon {
-  display: flex;
-  color: var(--primary);
-}
 .profile-select-value {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.profile-select-chevron {
-  color: #7b8ba0;
-  transition: transform 180ms var(--ease);
-}
-.profile-select-trigger[aria-expanded='true'] .profile-select-chevron {
-  transform: rotate(180deg);
-}
-.profile-select-menu {
-  position: absolute;
-  z-index: 20;
-  left: 0;
-  right: 0;
-  top: calc(100% + 7px);
-  max-height: 230px;
-  overflow-y: auto;
-  list-style: none;
-  margin: 0;
-  padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow:
-    0 12px 30px #0b1f3a18,
-    0 2px 6px #0b1f3a08;
-}
-.profile-select-option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px;
-  border-radius: 8px;
-  cursor: pointer;
-  color: var(--text);
-  transition: background 150ms;
-}
-.profile-select-option.is-active {
-  background: #f3f6fb;
-}
-.profile-select-option[aria-selected='true'] {
-  background: var(--blue-tint);
-  color: var(--primary);
-}
-.profile-select-option[aria-disabled='true'] {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-.profile-option-copy {
-  flex: 1;
-  min-width: 0;
-}
-.profile-option-name,
-.profile-option-meta {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.profile-option-name {
-  font-size: 13px;
-  font-weight: 600;
-}
-.profile-option-meta {
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
 }
 .profile-toolbar-actions {
   display: flex;
@@ -316,4 +221,163 @@
   color: var(--text);
   background: #fff;
   box-shadow: 0 24px 80px #00143233;
+}
+
+.routing-dialog fieldset {
+  border: 0;
+  padding: 0;
+  margin: 16px 0;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.routing-dialog .routing-select {
+  position: relative;
+  min-width: 0;
+  align-content: start;
+}
+.routing-effective,
+.routing-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.routing-summary {
+  margin-top: 16px;
+}
+.routing-effective {
+  background: var(--blue-tint);
+  color: var(--primary);
+  font-weight: 600;
+}
+.routing-effective strong {
+  margin-left: auto;
+}
+.routing-notice {
+  grid-column: 1/-1;
+  align-items: flex-start;
+  color: #864a0b;
+  background: #fff6e6;
+  font-size: 12px;
+  line-height: 18px;
+}
+.routing-notice svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.routing-summary .routing-notice {
+  margin-top: 10px;
+}
+.routing-summary dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  margin: 8px 0;
+}
+.routing-summary :is(dt, dd) {
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--line);
+  margin: 0;
+}
+.routing-summary dt {
+  color: var(--muted);
+  padding-right: 16px;
+}
+.routing-summary dd {
+  text-align: right;
+  color: var(--navy);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.routing-dialog .routing-select,
+.routing-dialog label {
+  display: grid;
+  gap: 5px;
+  font-weight: 600;
+  color: var(--navy);
+}
+.routing-dialog small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.routing-dialog :is(input, textarea, button:not(.dialog-close, .choice-trigger)) {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-height: 36px;
+  padding: 7px 10px;
+  font-size: 13px;
+  background: var(--surface);
+  color: var(--navy);
+}
+.routing-dialog :is(input, textarea) {
+  min-width: 0;
+  font-weight: 400;
+}
+.routing-dialog textarea {
+  resize: vertical;
+  font-family: ui-monospace, monospace;
+  line-height: 1.5;
+}
+.routing-dialog .profile-picker-row input {
+  flex: 1;
+}
+.routing-dialog .routing-actions {
+  justify-content: flex-end;
+  border-bottom: 0;
+  padding: 16px 0 0;
+}
+.routing-dialog .routing-actions button.save {
+  background: var(--primary);
+  color: white;
+  padding-inline: 20px;
+}
+.routing-dialog output {
+  color: var(--primary);
+}
+.connection-page .details-card-main .gateway-routing strong {
+  color: var(--primary);
+  white-space: normal;
+  overflow-wrap: normal;
+}
+.gateway-routing svg {
+  display: inline;
+  vertical-align: -2px;
+  margin-right: 5px;
+}
+.connection-page .details-card-main .gateway-routing strong[data-warning='true'],
+.gateway-fallback {
+  color: #945108;
+}
+.gateway-fallback {
+  font-size: 12px;
+}
+
+.routing-dialog fieldset label {
+  min-width: 0;
+}
+.routing-dialog :is(input, textarea):disabled {
+  opacity: 1;
+  color: #55677f;
+  background: #f6f8fb;
+}
+.routing-dialog .routing-actions {
+  position: sticky;
+  bottom: -20px;
+  background: var(--surface);
+  padding: 12px 0;
+  margin-bottom: -10px;
+}
+@media (min-width: 570px) {
+  .routing-dialog fieldset {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .routing-dialog fieldset > :is(small, label:has(input)) {
+    grid-column: 1/-1;
+  }
+  .routing-dialog fieldset textarea {
+    font-size: 12px;
+  }
 }

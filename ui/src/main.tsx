@@ -5,6 +5,7 @@ import './index.css';
 import './styles/logs.css';
 import './styles/profiles.css';
 import './styles/desktop.css';
+import './styles/dropdown.css';
 import './desktop';
 import appIcon from '../../resources/brand/app-icon.svg';
 

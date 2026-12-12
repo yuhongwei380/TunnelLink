@@ -32,7 +32,8 @@ export async function verifyEngineRelease(binary, root = projectRoot) {
   if (
     metadata.version !== release.version ||
     metadata.sourceRef !== release.ref ||
-    metadata.sourceCommit !== release.commit
+    metadata.sourceCommit !== release.commit ||
+    metadata.dnsReportVersion !== 4
   ) {
     throw new Error(
       `OpenVPN release mismatch: rebuild the engine from ${release.ref} (${release.commit}).`,

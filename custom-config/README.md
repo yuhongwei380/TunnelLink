@@ -2,7 +2,15 @@
 
 本目录保存统一构建使用的本地连接配置与品牌覆盖。仓库默认配置位于 [`resources/settings/`](../resources/settings/)。所有命令在仓库根目录执行。
 
-将自己的配置保存为 `custom-config/client.ovpn`，执行 `node build.mjs` 构建安装包；也可用 `node build.mjs --profile PATH` 指定其他位置。只准备隔离源码与配置时，执行 `node build.mjs --prepare-only`。
+## 本地预置分流规则
+
+将企业连接配置保存为 `custom-config/profiles/enterprise/client.ovpn`，把规则写入同目录的 `routing-policy.json`。在仓库根目录执行 `node build.mjs --edition employee`。研发版使用 `--edition developer`，还需提供另一份 `custom-config/profiles/demo/client.ovpn`。本地打包直接读取这些文件，无需设置 GitHub Secrets。
+
+[本地打包预配](../docs/routing.md#本地打包预配)提供了可复制的 JSON、各版本的生效范围和离线检查步骤。修改策略后需要重新打包。内置配置和规则可从客户端提取，请勿提交私有文件或公开分发含私有配置的安装包。
+
+## 单配置构建
+
+以下命令不读取 `profiles/` 下的文件。将自己的配置保存为 `custom-config/client.ovpn`，执行 `node build.mjs` 构建安装包；也可用 `node build.mjs --profile PATH` 指定其他位置。只准备隔离源码与配置时，执行 `node build.mjs --prepare-only`。
 
 内置配置请使用内嵌材料（`<ca>`、`<cert>`、`<key>`、`<tls-crypt>` 等）。客户端运行时会把内置配置写到临时文件，因此 `ca ca.crt`、`key client.key` 等外部文件引用不可用；外部文件引用只在运行时导入 `.ovpn` 时通过原生选择器补选。运行时导入遵循 OpenVPN 官方配置语法，支持多个 `<connection>`、官方 inline 块以及外部 CA、证书、私钥、PKCS#12、账号文件和 TLS 静态密钥转换；账号密码也可使用不带文件参数的 `auth-user-pass`，由客户端登录界面输入。
 

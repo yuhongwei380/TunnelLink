@@ -1,4 +1,5 @@
 use crate::profile_import::{self, Parsed};
+use crate::routing::Policy;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -12,6 +13,27 @@ use std::{
 
 include!(concat!(env!("OUT_DIR"), "/client_features.rs"));
 
+#[derive(Deserialize)]
+pub struct RoutingSettings {
+    pub edition: String,
+    pub editable: bool,
+    pub policies: BTreeMap<String, Policy>,
+    pub demo: Option<String>,
+}
+pub static ROUTING: std::sync::LazyLock<RoutingSettings> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../resources/settings/routing.json"))
+        .expect("Invalid routing settings")
+});
+pub fn builtin_content(id: &str) -> Option<&'static str> {
+    if !builtin_enabled() {
+        return None;
+    }
+    match id {
+        "builtin" => Some(BUILTIN),
+        "demo" => ROUTING.demo.as_deref(),
+        _ => None,
+    }
+}
 pub fn features() -> Value {
     serde_json::from_str(FEATURES).expect("Validated compiled features")
 }
@@ -296,6 +318,75 @@ impl Store {
         }
         Ok(value)
     }
+    fn policy_path(&self, id: &str) -> Result<PathBuf, String> {
+        if builtin_content(id).is_none() {
+            self.path(id)?;
+        }
+        Ok(self.root.join(format!("routing-{id}.json")))
+    }
+    pub fn policy(&self, profile: &Profile) -> Result<Policy, String> {
+        let base = ROUTING
+            .policies
+            .get(&profile.id)
+            .cloned()
+            .unwrap_or_default();
+        let path = self.policy_path(&profile.id)?;
+        if ROUTING.edition == "demo" || !path.try_exists().map_err(|e| e.to_string())? {
+            base.validate()?;
+            return Ok(base);
+        }
+        let value: Value =
+            serde_json::from_str(&read_text(&path, 65536)?).map_err(|e| e.to_string())?;
+        if value["revision"] != profile.revision
+            || value["edition"] != ROUTING.edition
+            || value["defaults"] != fingerprint(&serde_json::to_string(&base).unwrap())
+        {
+            base.validate()?;
+            return Ok(base);
+        }
+        let saved: Policy =
+            serde_json::from_value(value["policy"].clone()).map_err(|e| e.to_string())?;
+        self.checked_policy(&profile.id, saved)
+    }
+    fn checked_policy(&self, id: &str, mut policy: Policy) -> Result<Policy, String> {
+        if ROUTING.edition == "demo" {
+            return Err("This edition uses the original profile".into());
+        }
+        let base = ROUTING.policies.get(id).cloned().unwrap_or_default();
+        if !ROUTING.editable {
+            let mut locked = base;
+            locked.location = policy.location;
+            if locked != policy {
+                return Err("Policy is managed by the administrator".into());
+            }
+        } else {
+            let managed = !base.force_vpn.is_empty();
+            for rule in base.force_vpn {
+                if !policy.force_vpn.contains(&rule) {
+                    policy.force_vpn.push(rule)
+                }
+            }
+            if managed
+                && policy.mode == crate::routing::Mode::Original
+                && base.mode != crate::routing::Mode::Original
+            {
+                return Err("Managed enterprise gateway rules require a routing mode".into());
+            }
+        }
+        policy.validate()?;
+        Ok(policy)
+    }
+    pub fn save_policy(&self, id: &str, revision: &str, policy: Policy) -> Result<Policy, String> {
+        let profile = self.snapshot(id)?.profile;
+        if profile.revision != revision {
+            return Err("The selected profile has changed".into());
+        }
+        let policy = self.checked_policy(id, policy)?;
+        let base = ROUTING.policies.get(id).cloned().unwrap_or_default();
+        let defaults = fingerprint(&serde_json::to_string(&base).unwrap());
+        write_atomic(&self.policy_path(id)?,&serde_json::to_vec(&json!({"edition":ROUTING.edition,"revision":revision,"defaults":defaults,"policy":policy})).unwrap())?;
+        Ok(policy)
+    }
     pub fn snapshot(&self, id: &str) -> Result<Snapshot, String> {
         let (name, description, content, source) = if id == "builtin" {
             if !builtin_enabled() {
@@ -321,8 +412,18 @@ impl Store {
                 "builtin",
             )
         } else {
-            let r = self.record(id)?;
-            (r.display_name, String::new(), r.content, "imported")
+            if id == "demo" {
+                let content = builtin_content(id).ok_or("Demo profile is disabled")?;
+                (
+                    "Demo Gateway".into(),
+                    String::new(),
+                    content.into(),
+                    "builtin",
+                )
+            } else {
+                let r = self.record(id)?;
+                (r.display_name, String::new(), r.content, "imported")
+            }
         };
         let parsed = profile_import::parse(&content, &BTreeMap::new(), false)?;
         Ok(Snapshot {
@@ -343,6 +444,9 @@ impl Store {
         let mut ids = Vec::new();
         if builtin_enabled() {
             ids.push("builtin".to_string());
+            if builtin_content("demo").is_some() {
+                ids.push("demo".into());
+            }
         }
         if import_enabled() {
             if let Ok(entries) = fs::read_dir(&self.root) {
@@ -363,13 +467,15 @@ impl Store {
                 Ok(s) => s.profile.for_display(BUILTIN_LOG_PRIVACY),
                 Err(error) => Profile {
                     id: id.clone(),
-                    source: if id == "builtin" {
+                    source: if builtin_content(id).is_some() {
                         "builtin"
                     } else {
                         "imported"
                     }
                     .into(),
-                    display_name: if id == "builtin" {
+                    display_name: if id == "demo" {
+                        "Demo Gateway".into()
+                    } else if id == "builtin" {
                         features()["builtinProfile"]["displayName"]
                             .as_str()
                             .filter(|v| !v.trim().is_empty())
@@ -388,7 +494,7 @@ impl Store {
                 },
             })
             .collect();
-        json!({ "profiles": profiles, "selectedProfileId": self.selected, "capabilities": features() })
+        json!({ "profiles": profiles, "selectedProfileId": self.selected, "capabilities": features(),"edition":ROUTING.edition,"routingEditable":ROUTING.editable })
     }
     pub fn select(&mut self, id: Option<&str>) -> Result<(), String> {
         if let Some(id) = id {
@@ -451,7 +557,13 @@ impl Store {
         if self.selected.as_deref() == Some(id) {
             self.select(None)?;
         }
-        fs::remove_file(path).map_err(|e| e.to_string())
+        fs::remove_file(path).map_err(|e| e.to_string())?;
+        let policy = self.policy_path(id)?;
+        if policy.exists() {
+            regular(&policy)?;
+            fs::remove_file(policy).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 }
 
@@ -505,7 +617,7 @@ pub fn import_dialog() -> Result<Option<(String, Parsed)>, String> {
     let name = path
         .file_stem()
         .and_then(|v| v.to_str())
-        .unwrap_or("Imported VPN")
+        .unwrap_or("Imported gateway")
         .to_string();
     Ok(Some((name, parsed)))
 }
@@ -739,6 +851,40 @@ mod tests {
     }
 
     #[test]
+    fn edition_permissions_and_builtin_policies() {
+        let dir = private_tempdir("edition-test-").unwrap();
+        let store = Store::new(dir.path().join("profiles")).unwrap();
+        let list = store.list();
+        let edition = ROUTING.edition.as_str();
+        if edition == "custom" {
+            return;
+        }
+        assert_eq!(
+            list["profiles"].as_array().unwrap().len(),
+            if edition == "developer" { 2 } else { 1 }
+        );
+        assert_eq!(import_enabled(), edition == "developer");
+        for id in ["builtin", "demo"] {
+            if id == "demo" && edition != "developer" {
+                assert!(store.snapshot(id).is_err());
+                continue;
+            }
+            let snapshot = store.snapshot(id).unwrap();
+            let profile = snapshot.profile;
+            assert_eq!(profile.source, "builtin");
+            let mut p = store.policy(&profile).unwrap();
+            assert_eq!(p, ROUTING.policies[id]);
+            if edition == "demo" {
+                assert_eq!(p.mode, crate::routing::Mode::Original)
+            }
+            p.force_direct.push("DOMAIN,extra.test".into());
+            assert_eq!(
+                store.save_policy(id, &profile.revision, p).is_ok(),
+                edition == "developer"
+            );
+        }
+    }
+    #[test]
     fn profiles_survive_restart_and_have_independent_identity() {
         if !import_enabled() {
             return;
@@ -757,10 +903,23 @@ mod tests {
         let b = store.add("Office", parse("other.test")).unwrap();
         assert_ne!(a.id, b.id);
         assert!(store.add("Duplicate", parse("office.test")).is_err());
+        let policy = Policy {
+            mode: crate::routing::Mode::IncludeOnly,
+            force_vpn: vec!["DOMAIN,internal.example.com".into()],
+            ..Default::default()
+        };
+        store
+            .save_policy(&b.id, &b.revision, policy.clone())
+            .unwrap();
+        assert!(store
+            .save_policy(&a.id, &b.revision, policy.clone())
+            .is_err());
         store.select(Some(&b.id)).unwrap();
         store.rename(&a.id, "Office A").unwrap();
         let mut restored = Store::new(dir.path().join("profiles")).unwrap();
         assert_eq!(restored.selected(), Some(b.id.as_str()));
+        assert_eq!(restored.policy(&b).unwrap(), policy);
+        assert_eq!(restored.policy(&a).unwrap(), Policy::default());
         assert_eq!(
             restored.snapshot(&a.id).unwrap().profile.display_name,
             "Office A"
@@ -768,6 +927,7 @@ mod tests {
         assert!(restored.snapshot("../../outside").is_err());
         assert!(restored.delete("builtin").is_err());
         restored.delete(&b.id).unwrap();
+        assert!(!restored.policy_path(&b.id).unwrap().exists());
         assert!(restored.selected().is_none());
         assert!(restored.snapshot(&b.id).is_err());
         assert!(restored.snapshot(&a.id).is_ok());

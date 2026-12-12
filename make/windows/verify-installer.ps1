@@ -15,7 +15,7 @@ $engineRoot = Join-Path $inspectionRoot 'bin\windows-x64'
 $metadata = Get-Content -LiteralPath (Join-Path $engineRoot 'ovpncli-build.json') -Raw | ConvertFrom-Json
 $engine = Join-Path $engineRoot 'ovpncli.exe'
 $releaseLock = Get-Content -LiteralPath (Join-Path $projectRoot 'resources/settings/openvpn3-release.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($metadata.version -ne $releaseLock.version -or $metadata.sourceRef -ne $releaseLock.ref -or $metadata.sourceCommit -ne $releaseLock.commit) { throw 'Packaged OpenVPN release differs from the release lock.' }
+if ($metadata.dnsReportVersion -ne 4 -or $metadata.version -ne $releaseLock.version -or $metadata.sourceRef -ne $releaseLock.ref -or $metadata.sourceCommit -ne $releaseLock.commit) { throw 'Packaged OpenVPN release differs from the release lock.' }
 foreach ($file in Get-ChildItem -LiteralPath (Join-Path $projectRoot 'resources/legal') -File -Recurse) {
   $relative = $file.FullName.Substring((Join-Path $projectRoot 'resources/legal').Length).TrimStart('\', '/')
   $packaged = Join-Path (Join-Path $inspectionRoot 'legal') $relative

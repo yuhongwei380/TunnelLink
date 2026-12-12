@@ -22,6 +22,7 @@ export async function engineFixture(t) {
     version: release.version,
     sourceRef: release.ref,
     sourceCommit: release.commit,
+    dnsReportVersion: 4,
     platform: 'x64',
     tapComponentId: 'tap0901',
     sha256: await sha256(path.join(bin, 'ovpncli.exe')),

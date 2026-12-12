@@ -4,11 +4,16 @@ mod log_privacy;
 mod privacy_settings;
 mod profile_import;
 mod profiles;
+mod routing;
 #[cfg(any(target_os = "macos", windows, test))]
 mod uninstall;
 mod vpn;
 #[cfg(windows)]
 mod windows_process;
+#[cfg(windows)]
+mod windows_startup;
+#[cfg(windows)]
+mod windows_tray;
 pub mod worker;
 
 #[cfg(target_os = "macos")]
@@ -20,6 +25,76 @@ use tauri::{Emitter, Manager};
 use vpn::Controller;
 
 struct ExitApproval(AtomicBool);
+
+#[tauri::command]
+fn vpn_routing_preview(policy: routing::Policy, target: String) -> Result<String, String> {
+    let matcher = policy.matcher(None)?;
+    let target = target.trim();
+    if target.is_empty() || target.len() > 253 || target.contains(char::is_whitespace) {
+        return Err("Invalid target".into());
+    }
+    let exit = if let Ok(ip) = target.parse() {
+        matcher.address(ip)
+    } else {
+        matcher.domain(target)
+    };
+    Ok(match exit {
+        Some(routing::Exit::Vpn) => "vpn",
+        Some(routing::Exit::Direct) => "direct",
+        None => "original",
+    }
+    .into())
+}
+
+#[cfg(test)]
+#[test]
+fn routing_preview_matches_manual_regions_and_unconfigured_auto() {
+    use routing::{Location, Mode, Policy};
+    let mut policy = Policy {
+        mode: Mode::Smart,
+        location: Location::Auto,
+        ..Policy::default()
+    };
+    assert!(vpn_routing_preview(policy.clone(), "baidu.com".into()).is_err());
+    for (location, domestic, foreign) in [
+        (Location::China, "direct", "vpn"),
+        (Location::Overseas, "direct", "direct"),
+    ] {
+        policy.location = location;
+        for (target, expected) in [
+            ("www.baidu.com", domestic),
+            ("1.2.4.1", domestic),
+            ("example.org", foreign),
+            ("8.8.8.8", foreign),
+        ] {
+            let exit = vpn_routing_preview(policy.clone(), target.into()).unwrap();
+            assert_eq!(exit, expected, "{location:?} {target}");
+        }
+    }
+    policy.force_vpn = vec![
+        "DOMAIN-SUFFIX,corp.cn".into(),
+        "IP-CIDR,192.168.7.0/24".into(),
+    ];
+    for location in [Location::China, Location::Overseas] {
+        policy.location = location;
+        for target in ["git.corp.cn", "192.168.7.2"] {
+            assert_eq!(
+                vpn_routing_preview(policy.clone(), target.into()).unwrap(),
+                "vpn"
+            );
+        }
+    }
+}
+
+#[tauri::command]
+fn vpn_routing_policy(
+    id: String,
+    revision: String,
+    policy: Option<routing::Policy>,
+    state: tauri::State<'_, Controller>,
+) -> Result<routing::Policy, String> {
+    state.routing_policy(&id, &revision, policy)
+}
 
 #[tauri::command]
 fn vpn_list_profiles(state: tauri::State<'_, Controller>) -> Result<serde_json::Value, String> {
@@ -442,24 +517,59 @@ fn app_exit(
     app.exit(0);
 }
 
+fn show_main(app: &tauri::AppHandle, request_exit: bool) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        if request_exit {
+            let _ = window.emit("app-close-requested", ());
+        }
+    }
+}
+
+#[tauri::command]
+fn app_update_tray(app: tauri::AppHandle, locale: String) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Some(tray) = app.try_state::<windows_tray::Tray>() {
+        let status = app.state::<Controller>().status();
+        tray.update(
+            &app,
+            status["state"].as_str().unwrap_or_default(),
+            locale == "zh",
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    let _ = (app, locale);
+    Ok(())
+}
+
 pub fn run() {
+    #[cfg(windows)]
+    if !windows_startup::ready() {
+        return;
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            show_main(app, false);
         }))
         .setup(|app| {
             let controller = Controller::new(app.config().identifier.clone());
             controller.initialize_profiles(app.path().app_data_dir()?.join("profiles"))?;
             app.manage(controller);
             app.manage(ExitApproval(AtomicBool::new(false)));
+            #[cfg(windows)]
+            if let Err(error) = windows_tray::install(app.handle()) {
+                eprintln!("System tray unavailable: {error}");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             vpn_connect,
             vpn_list_profiles,
+            vpn_routing_policy,
+            vpn_routing_preview,
             vpn_import_profile,
             vpn_select_profile,
             vpn_rename_profile,
@@ -475,11 +585,19 @@ pub fn run() {
             app_install_to_applications,
             app_uninstall,
             app_get_ui_copy,
+            app_update_tray,
             app_exit
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                #[cfg(windows)]
+                if window.label() == "main"
+                    && window.try_state::<windows_tray::Tray>().is_some()
+                    && window.hide().is_ok()
+                {
+                    return;
+                }
                 let _ = window.emit("app-close-requested", ());
             }
         })
@@ -493,11 +611,7 @@ pub fn run() {
                 .swap(false, Ordering::SeqCst)
             {
                 api.prevent_exit();
-                if let Some(window) = handle.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                    let _ = window.emit("app-close-requested", ());
-                }
+                show_main(handle, true);
             }
         }
         tauri::RunEvent::Exit => {

@@ -18,7 +18,9 @@ pub struct Request {
     pub password: String,
     pub parent_pid: u32,
     pub profile_hash: String,
-    pub imported: bool,
+    pub profile_id: String,
+    pub dns_session: String,
+    pub policy: crate::routing::Policy,
 }
 
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
@@ -210,10 +212,11 @@ fn supervise(directory: &Path, log: &File) -> Result<i32, String> {
         return Err("Invalid connection request".into());
     }
     let engine = engine_path()?;
-    if request.imported && !crate::profiles::import_enabled() {
+    let builtin = crate::profiles::builtin_content(&request.profile_id);
+    if builtin.is_none() && !crate::profiles::import_enabled() {
         return Err("Imported profiles are disabled".into());
     }
-    if !request.imported && !crate::profiles::builtin_enabled() {
+    if builtin.is_none() && uuid::Uuid::parse_str(&request.profile_id).is_err() {
         return Err("Built-in profile is disabled".into());
     }
     let mut content = String::new();
@@ -226,9 +229,8 @@ fn supervise(directory: &Path, log: &File) -> Result<i32, String> {
     if crate::profiles::fingerprint(&content) != request.profile_hash {
         return Err("Profile changed during connection".into());
     }
-    if !request.imported {
-        let builtin =
-            crate::profile_import::parse(crate::profiles::BUILTIN, &Default::default(), false)?;
+    if let Some(content) = builtin {
+        let builtin = crate::profile_import::parse(content, &Default::default(), false)?;
         if parsed.content != builtin.content {
             return Err("Built-in profile mismatch".into());
         }
@@ -248,6 +250,25 @@ fn supervise(directory: &Path, log: &File) -> Result<i32, String> {
         .write_all(parsed.content.as_bytes())
         .map_err(|e| e.to_string())?;
     let mut cmd = command(engine);
+    let session = uuid::Uuid::parse_str(&request.dns_session).map_err(|e| e.to_string())?;
+    cmd.env("TUNNEL_LINK_DNS_V1", session.to_string());
+    let mut policy = request.policy;
+    if !crate::profiles::ROUTING.editable {
+        let mut managed = crate::profiles::ROUTING
+            .policies
+            .get(&request.profile_id)
+            .cloned()
+            .unwrap_or_default();
+        managed.location = policy.location;
+        policy = managed;
+    }
+    policy.validate()?;
+    let mut runtime = crate::routing::Runtime::start(
+        &policy,
+        &session.to_string(),
+        session_file(directory, "engine.log", false).map_err(|e| e.to_string())?,
+        &mut cmd,
+    )?;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -262,6 +283,16 @@ fn supervise(directory: &Path, log: &File) -> Result<i32, String> {
     if !parsed.has_client_certificate {
         cmd.arg("--no-cert");
     }
+    let mode = runtime.as_ref().map_or(
+        crate::routing::Mode::Original,
+        crate::routing::Runtime::mode,
+    );
+    writeln!(
+        &*log,
+        "TL-MODE/2 {session} {}",
+        serde_json::to_string(&mode).unwrap()
+    )
+    .map_err(|e| e.to_string())?;
     let mut child = cmd
         .arg(profile.path())
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
@@ -273,7 +304,9 @@ fn supervise(directory: &Path, log: &File) -> Result<i32, String> {
         Ok(job) => job,
         Err(error) => {
             stop_child(&mut child);
-            return Err(format!("Cannot supervise VPN process: {error}"));
+            return Err(format!(
+                "Cannot supervise enterprise gateway process: {error}"
+            ));
         }
     };
     // The GUI removes the request file when it sees this marker.
@@ -291,6 +324,17 @@ fn supervise(directory: &Path, log: &File) -> Result<i32, String> {
                 return Err(error.to_string());
             }
             _ => {}
+        }
+        if let Some(runtime) = runtime.as_mut() {
+            if let Err(error) = runtime.poll().and_then(|ready| {
+                if ready {
+                    writeln!(&*log, "TL-READY/2 {session}").map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            }) {
+                stop_child(&mut child);
+                return Err(error);
+            }
         }
         #[cfg(unix)]
         let parent_gone = unsafe { libc::kill(request.parent_pid as i32, 0) } != 0;

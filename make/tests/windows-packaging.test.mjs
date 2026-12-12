@@ -53,6 +53,14 @@ test('Windows packaging embeds the generated application icon', async () => {
   await fs.access(path.join(configDirectory, 'icons/icon.ico'));
 });
 
+test('Windows installer checks for Windows 10 before installing', async () => {
+  const hooks = await fs.readFile(
+    path.join(projectRoot, 'make/windows/installer-hooks.nsh'),
+    'utf8',
+  );
+  assert.match(hooks, /!macro NSIS_HOOK_PREINSTALL[^!]*AtLeastWin10[^!]*Abort/);
+});
+
 test('Windows uninstall clears this account data but retains shared TAP resources', async () => {
   const root = path.join(projectRoot, 'make/windows');
   const hooks = await fs.readFile(path.join(root, 'installer-hooks.nsh'), 'utf8');

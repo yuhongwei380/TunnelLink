@@ -4,6 +4,30 @@
 
 Windows 安装包在 Windows 本机构建；macOS 应用与 DMG 在 Mac 上构建，并分别验证 Apple Silicon 和 Intel 目标。当前发布目标为 Windows x64 和 macOS，不提供 Linux 安装包。
 
+## GitHub Actions 手动发版
+
+将 [manual-release.yml](../.github/workflows/manual-release.yml) 和对应源码合入默认分支后，在 **Actions → 手动发版 → Run workflow** 选择分支、平台和发版版本。平台可选 `windows`（默认）、`macos` 或 `both`（同时构建两个平台）。Windows 包面向 Windows 10/11 x64，使用 GitHub 托管的 `windows-2022` 构建机。macOS 包使用 `macos-26` 构建机，架构为 Apple Silicon（arm64）。
+
+默认选择 `import-only`，无需配置 Secrets，用户安装后自行导入 `.ovpn`。工作流仅手动触发，不检查或创建 Tag 和 GitHub Release，版本号沿用所选分支的项目版本。
+
+| 发版版本              | 内容                      | 必需的 Actions Secrets         |
+| --------------------- | ------------------------- | ------------------------------ |
+| `import-only`（默认） | 无内置配置                | 无                             |
+| `employee`            | 普通员工版                | `ENTERPRISE_OVPN`              |
+| `demo`                | Demo 客户版               | `DEMO_OVPN`                    |
+| `developer`           | 研发人员版                | `ENTERPRISE_OVPN`、`DEMO_OVPN` |
+| `all`                 | 员工、Demo 和研发三个版本 | `ENTERPRISE_OVPN`、`DEMO_OVPN` |
+
+仅内置版需要在 **Settings → Secrets and variables → Actions** 配置完整的多行 OVPN 原文，证书应内嵌，企业和 Demo 配置应不同。可选的 `ENTERPRISE_ROUTING_JSON` 和 `DEMO_ROUTING_JSON` 接受[分流策略](routing.md)的 JSON 原文。独立 Demo 版遵循原始配置，Demo 策略仅用于研发版。
+
+**内置配置可从安装包提取。** 公开仓库仅在勾选 `public_profiles` 后允许构建内置版。只在所选配置和策略均可公开下载时勾选。含私有配置的构建应使用访问受限的私有仓库。
+
+成功后在本次运行的 **Artifacts** 下载各平台的安装包和包含 SHA-256 的 `build-info.json`，保留 7 天。
+
+## 本地打包预配
+
+需要预设企业域名、网段或 DNS 时，请按[本地打包预配](routing.md#本地打包预配)准备 `custom-config/profiles/` 下的文件，再执行带 `--edition` 的命令。可先用 `node build.mjs --edition employee --prepare-only` 检查员工版的策略。下文不带 `--edition` 的单配置命令不读取这些策略。
+
 ## 统一入口
 
 仓库根目录的 `node build.mjs` 是面向私有配置的统一构建入口。它自动识别当前操作系统，把当前工作树复制到隔离的 `.cache/work/<平台>/source`，在编译前替换缓存中的 `resources/settings/client.ovpn`，然后调用本页后面的 Windows 或 macOS 原生打包脚本。安装包与 `build-info.json`（记录源码版本、配置哈希和安装包哈希）只保存在 `build_dist/<平台>/` 下，重复构建直接覆盖同名安装包；校验通过后，构建缓存 `.cache/work/<平台>/source/.cache/packaging/` 中的安装包副本会被删除，磁盘上不会留下第二份安装包。
@@ -144,7 +168,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File make/windows/install-tap-dri
 
 ## macOS
 
-构建机需要 Node.js、Rust stable、Git、CMake、Xcode Command Line Tools 及 OpenVPN 3 的原生开发依赖。客户端最低系统版本为 macOS 15；应用声明、Rust 编译和新编译引擎的默认部署目标统一读取 `ui/src-tauri/tauri.macos.conf.json` 的 `minimumSystemVersion`。引擎、应用和所有非系统 dylib 必须匹配当前构建架构。
+构建机需要 Node.js、Rust stable、Git、CMake、Xcode Command Line Tools 及 OpenVPN 3 的原生开发依赖。客户端最低系统版本为 macOS 26；应用声明、Rust 编译和新编译引擎的默认部署目标统一读取 `ui/src-tauri/tauri.macos.conf.json` 的 `minimumSystemVersion`。引擎、应用和所有非系统 dylib 必须匹配当前构建架构。
 
 入口为 `make/macos/package.sh`，同目录的 `build-openvpn3.sh` 负责引擎编译，`verify-runtime.mjs` 负责运行库校验。
 

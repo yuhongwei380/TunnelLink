@@ -5,17 +5,19 @@ import {
   Clock3,
   Unplug,
   LoaderCircle,
-  LockKeyhole,
+  Route,
   Power,
   Server,
 } from 'lucide-react';
 import { formatBytes, formatTime } from '../format';
 import type { Messages } from '../messages';
-import type { VpnAction, VpnState, VpnStats, VpnProfile } from '../types';
+import { needsLocation } from '../hooks/useProfileRouting';
+import type { RoutingPolicy, VpnAction, VpnState, VpnStats, VpnProfile } from '../types';
 import release from '../../../resources/settings/openvpn3-release.json';
 
 type Props = {
   profile?: VpnProfile;
+  configuredRouting?: RoutingPolicy;
   connectedUsername?: string;
   status: VpnState;
   stats: VpnStats;
@@ -30,6 +32,7 @@ type Props = {
 
 export function ConnectionOverview({
   profile,
+  configuredRouting,
   connectedUsername,
   status,
   stats,
@@ -42,6 +45,10 @@ export function ConnectionOverview({
   onSwitchUser,
 }: Props) {
   const connected = status === 'CONNECTED';
+  const mode = connected ? stats.routingMode : configuredRouting?.mode;
+  const pendingLocation = !connected && needsLocation(configuredRouting);
+  const fallback = connected && configuredRouting?.mode === 'smart' && mode === 'original';
+  const modeLabel = pendingLocation ? t.routingPending : mode ? t.routingModes[mode] : '—';
   const connecting = status === 'CONNECTING';
   const stopping = action === 'cancelling' || action === 'disconnecting';
   const connectionFailed = Boolean(statusError) && !connected && !connecting;
@@ -148,10 +155,7 @@ export function ConnectionOverview({
         <div className="details-card-main">
           <div className="panel-heading">
             <span className="eyebrow">{t.gateway}</span>
-            <span className="managed-badge">
-              <LockKeyhole size={11} />
-              {t.managed}
-            </span>
+            {fallback && <span className="gateway-fallback">{t.routingFallback}</span>}
           </div>
           <div className="gateway-identity">
             <span className="gateway-icon">
@@ -165,11 +169,28 @@ export function ConnectionOverview({
           <div className="gateway-net">
             <div className="gateway-net-item">
               <span>{t.assignedIp}</span>
-              <strong>{stats.assignedIp || '—'}</strong>
+              <strong title={stats.assignedIp ?? undefined}>{stats.assignedIp || '—'}</strong>
             </div>
             <div className="gateway-net-item">
               <span>{t.gatewayAddress}</span>
-              <strong>{stats.gatewayAddress || '—'}</strong>
+              <strong title={stats.gatewayAddress ?? undefined}>
+                {stats.gatewayAddress || '—'}
+              </strong>
+            </div>
+            {connected && (
+              <div className="gateway-net-item">
+                <span>{t.gatewayDns}</span>
+                <strong className="vpn-dns" title={stats.vpnDns?.join(', ')}>
+                  {stats.vpnDns?.join(', ') || (stats.vpnDns ? t.noVpnDns : t.unknownVpnDns)}
+                </strong>
+              </div>
+            )}
+            <div className="gateway-net-item gateway-routing">
+              <span>{connected ? t.routingActive : t.routingLabel}</span>
+              <strong title={modeLabel} data-warning={pendingLocation || fallback}>
+                <Route size={14} aria-hidden />
+                {modeLabel}
+              </strong>
             </div>
           </div>
           <div className="gateway-detail">
@@ -250,9 +271,6 @@ export function ConnectionOverview({
           </div>
         </div>
       </section>
-      <footer className="workspace-footer">
-        <span className="workspace-copyright">{t.copyright}</span>
-      </footer>
     </div>
   );
 }

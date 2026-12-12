@@ -1,0 +1,106 @@
+name: 手动发版
+run-name: 'Tunnel Link · ${{ inputs.edition }} · ${{ inputs.platform }} · #${{ github.run_number }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 目标平台（Windows 10 x64、macOS 26 Apple Silicon，both 同时构建）
+        type: choice
+        required: true
+        default: windows
+        options: [windows, macos, both]
+      edition:
+        description: 发版版本（默认无内置配置，employee 员工，demo 客户，developer 研发，all 三个企业版）
+        type: choice
+        required: true
+        default: import-only
+        options: [import-only, employee, demo, developer, all]
+      public_profiles:
+        description: 仅公开仓库构建内置版时勾选，确认所用配置及策略均可公开下载
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.platform }} · ${{ inputs.edition }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.platform == 'both' && '["windows","macos"]' || inputs.platform == 'macos' && '["macos"]' || '["windows"]') }}
+    runs-on: ${{ matrix.platform == 'windows' && 'windows-2022' || 'macos-26' }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      EDITION: ${{ inputs.edition }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-tags: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: 准备所选版本的内置配置
+        if: inputs.edition != 'import-only'
+        env:
+          ALLOWED: ${{ github.event.repository.private || inputs.public_profiles }}
+          ENTERPRISE_OVPN: ${{ inputs.edition != 'demo' && secrets.ENTERPRISE_OVPN || '' }}
+          ENTERPRISE_ROUTING_JSON: ${{ inputs.edition != 'demo' && secrets.ENTERPRISE_ROUTING_JSON || '' }}
+          DEMO_OVPN: ${{ inputs.edition != 'employee' && secrets.DEMO_OVPN || '' }}
+          DEMO_ROUTING_JSON: ${{ (inputs.edition == 'developer' || inputs.edition == 'all') && secrets.DEMO_ROUTING_JSON || '' }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { mkdir, writeFile } from 'node:fs/promises';
+          const env = process.env;
+          if (env.ALLOWED !== 'true') {
+            throw Error('内置配置可从安装包提取。请选择 import-only、使用私有仓库或确认配置可公开。');
+          }
+          const profiles = {
+            employee: ['enterprise'],
+            demo: ['demo'],
+            developer: ['enterprise', 'demo'],
+            all: ['enterprise', 'demo'],
+          };
+          if (!Object.hasOwn(profiles, env.EDITION)) throw Error('Unknown edition');
+          for (const name of profiles[env.EDITION]) {
+            const prefix = name.toUpperCase();
+            const profile = env[prefix + '_OVPN'];
+            if (!profile?.trim()) throw Error('Missing Actions secret: ' + prefix + '_OVPN');
+            const dir = 'custom-config/profiles/' + name;
+            await mkdir(dir, { recursive: true, mode: 0o700 });
+            const options = { mode: 0o600, flag: 'wx' };
+            await writeFile(dir + '/client.ovpn', profile, options);
+            const policy = env[prefix + '_ROUTING_JSON'];
+            if (policy) await writeFile(dir + '/routing-policy.json', policy, options);
+          }
+          NODE
+
+      - name: 编译并校验安装包
+        run: |
+          if [[ "$EDITION" == import-only ]]; then
+            node build.mjs --platform "$PLATFORM" --builtin-profile disabled --profile-import enabled --offline-rules
+          else
+            node build.mjs --platform "$PLATFORM" --edition "$EDITION" --offline-rules
+          fi
+
+      - name: 上传安装包与校验清单
+        uses: actions/upload-artifact@v6
+        with:
+          name: TunnelLink-${{ matrix.platform }}-${{ inputs.edition }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build_dist/${{ matrix.platform }}/**/*.exe
+            build_dist/${{ matrix.platform }}/**/*.dmg
+            build_dist/${{ matrix.platform }}/**/build-info.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

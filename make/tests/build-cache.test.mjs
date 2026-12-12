@@ -3,10 +3,55 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { prepareEngineSource, verifyEngineCache } from '../engine-cache.mjs';
+import { patchDnsReport, prepareEngineSource, verifyEngineCache } from '../engine-cache.mjs';
 import { installDependencies } from '../install-dependencies.mjs';
 import { createTempDirectory, projectRoot } from '../lib/paths.mjs';
 import { engineFixture } from './helpers/engine-fixture.mjs';
+
+test('DNS instrumentation is repeatable and checks the upstream builder layout', () => {
+  const input = [
+    '#include <string>',
+    '            if (dns_options.servers.empty())',
+    '                return false;',
+    '            if (!tb->tun_builder_set_dns_options(dns_options))',
+    '                throw tun_prop_dns_option_error("tun_builder_set_dns_options failed");',
+  ].join('\n');
+  const patched = patchDnsReport(input);
+  assert.match(patched, /TL-DNS\/1/);
+  assert.equal(patchDnsReport(patched), patched);
+  assert.throws(() => patchDnsReport(''), /builder layout/);
+});
+
+test('macOS engine cache follows the deployment target', async (t) => {
+  const f = await engineFixture(t);
+  const dir = path.join(f.directory, '.cache/native/bin/macos');
+  const config = 'ui/src-tauri/tauri.macos.conf.json';
+  await fs.mkdir(path.dirname(path.join(f.directory, config)), { recursive: true });
+  await fs.copyFile(path.join(projectRoot, config), path.join(f.directory, config));
+  await fs.mkdir(dir);
+  const binary = path.join(dir, 'ovpncli');
+  await fs.copyFile(path.join(f.bin, 'ovpncli.exe'), binary);
+  const save = (target) =>
+    fs.writeFile(
+      path.join(dir, 'ovpncli-build.json'),
+      JSON.stringify({ ...f.metadata, configuration: 'Release', macosDeploymentTarget: target }),
+    );
+  const options = { root: f.directory, platform: 'macos', arch: 'x64' };
+  await save(undefined);
+  await assert.rejects(verifyEngineCache(options), /deployment target/);
+  await save(process.env.OPENVPN3_MACOS_DEPLOYMENT_TARGET || '26.0');
+  assert.equal(await verifyEngineCache(options), binary);
+});
+
+test('engine cache requires structured DNS reporting', async (t) => {
+  const f = await engineFixture(t);
+  delete f.metadata.dnsReportVersion;
+  await f.save();
+  await assert.rejects(
+    verifyEngineCache({ root: f.directory, platform: 'windows', arch: 'x64' }),
+    /release mismatch/,
+  );
+});
 
 test('a verified engine cache rejects a different architecture, configuration, driver or missing runtime', async (t) => {
   const f = await engineFixture(t);

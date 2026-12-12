@@ -9,6 +9,13 @@ type ConnectionMessages = Pick<
   | 'disconnectFailed'
   | 'invalidCredentials'
   | 'authenticationFailed'
+  | 'vpnDnsRoute'
+  | 'localDnsRoute'
+  | 'vpnAdapterWait'
+  | 'vpnElevation'
+  | 'routeDenied'
+  | 'dnsPolicyFailed'
+  | 'regionFailed'
   | 'runtimeOnly'
   | 'connectFailed'
 >;
@@ -27,6 +34,7 @@ export function useVpnConnection(
     metricsAvailable: false,
     assignedIp: null,
     gatewayAddress: null,
+    vpnDns: null,
   });
   const [statusError, setStatusError] = useState('');
   const [connectionErrorOpen, setConnectionErrorOpen] = useState(false);
@@ -102,9 +110,7 @@ export function useVpnConnection(
       // A poll started before a click must not overwrite the new transition.
       if (version !== operationVersion.current || actionPending.current) return;
       setStatus(data.state);
-      const lastError = data.lastError
-        ? localizeConnectionError(data.lastError, t.authenticationFailed)
-        : '';
+      const lastError = data.lastError ? localizeConnectionError(data.lastError, t) : '';
       if (data.state === 'CONNECTED') {
         if (attemptedCredentials.current) {
           sessionCredentials.current = attemptedCredentials.current;
@@ -137,13 +143,15 @@ export function useVpnConnection(
         metricsAvailable: data.metricsAvailable === true,
         assignedIp: data.assignedIp ?? null,
         gatewayAddress: data.gatewayAddress ?? null,
+        routingMode: data.routingMode,
+        vpnDns: data.state === 'CONNECTED' ? (data.vpnDns ?? null) : null,
       });
       setStatusError(lastError || connectionErrorOverride.current);
     } catch {
       if (version === operationVersion.current && !actionPending.current)
         setStatusError(t.statusFailed);
     }
-  }, [t.statusFailed, t.connectFailed, t.authenticationFailed, profile?.id, profile?.requiresAuth]);
+  }, [t, profile?.id, profile?.requiresAuth]);
 
   useEffect(() => {
     void refreshStatus();
@@ -209,7 +217,7 @@ export function useVpnConnection(
     } catch (error) {
       const message = error instanceof Error ? error.message : t.connectFailed;
       const authenticationError = isAuthenticationError(message);
-      const userMessage = localizeConnectionError(message, t.authenticationFailed);
+      const userMessage = localizeConnectionError(message, t);
       const needsLogin = Boolean(profile.requiresAuth && (!automatic || authenticationError));
       attemptedCredentials.current = null;
       if (authenticationError) sessionCredentials.current = null;
@@ -251,7 +259,7 @@ export function useVpnConnection(
       stopped = true;
     } catch (error) {
       const message = error instanceof Error ? error.message : t.disconnectFailed;
-      const userMessage = localizeConnectionError(message, t.authenticationFailed);
+      const userMessage = localizeConnectionError(message, t);
       if (authOpen) setAuthError(userMessage);
       else notify(userMessage);
     } finally {
@@ -335,6 +343,7 @@ export function useVpnConnection(
     credentials,
     setCredentials,
     toggle,
+    stopConnection,
     connect,
   };
 }

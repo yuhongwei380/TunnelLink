@@ -36,10 +36,12 @@ struct Data {
     active_profile: Option<String>,
     active_revision: Option<String>,
     started: Option<Instant>,
+    mode: crate::routing::Mode,
     last_error: String,
     logs: VecDeque<Log>,
     assigned_ip: Option<String>,
     gateway_addr: Option<String>,
+    vpn_dns: Option<Vec<String>>,
     bytes_in: u64,
     bytes_out: u64,
     metrics_available: bool,
@@ -52,10 +54,12 @@ impl Default for Data {
             active_revision: None,
             state: "DISCONNECTED",
             started: None,
+            mode: Default::default(),
             last_error: String::new(),
             logs: VecDeque::new(),
             assigned_ip: None,
             gateway_addr: None,
+            vpn_dns: None,
             bytes_in: 0,
             bytes_out: 0,
             metrics_available: false,
@@ -63,6 +67,16 @@ impl Default for Data {
     }
 }
 impl Data {
+    fn reset_network(&mut self) {
+        self.mode = Default::default();
+        self.assigned_ip = None;
+        self.gateway_addr = None;
+        self.vpn_dns = None;
+        self.bytes_in = 0;
+        self.bytes_out = 0;
+        self.metrics_available = false;
+    }
+
     fn log(&mut self, source: &str, line: impl Into<String>) {
         self.logs.push_back(Log {
             ts: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
@@ -93,7 +107,7 @@ pub struct Controller {
     profiles: Arc<Mutex<Option<crate::profiles::Store>>>,
 }
 
-fn connected(line: &str) -> bool {
+pub(crate) fn connected(line: &str) -> bool {
     // An opened TUN interface is not proof that authentication/routes succeeded.
     line.contains("Initialization Sequence Completed")
         || line.split_once("EVENT:").is_some_and(|(_, event)| {
@@ -124,6 +138,29 @@ fn connected_payload(line: &str) -> Option<&str> {
 fn valid_address(value: &str) -> Option<String> {
     let address = value.parse::<std::net::IpAddr>().ok()?;
     (!address.is_unspecified()).then(|| address.to_string())
+}
+
+// None = no valid report, Some([]) = the engine explicitly found no DNS.
+pub(crate) fn dns_endpoints(payload: &str) -> Option<Vec<String>> {
+    use std::net::{IpAddr, SocketAddr};
+    let values: Vec<String> = serde_json::from_str(payload).ok()?;
+    let mut endpoints = Vec::new();
+    for value in values {
+        let endpoint = match value.parse::<IpAddr>() {
+            Ok(ip) if !ip.is_unspecified() => ip.to_string(),
+            _ => {
+                let addr = value.parse::<SocketAddr>().ok()?;
+                if addr.ip().is_unspecified() || addr.port() == 0 {
+                    return None;
+                }
+                addr.to_string()
+            }
+        };
+        if !endpoints.contains(&endpoint) {
+            endpoints.push(endpoint);
+        }
+    }
+    Some(endpoints)
 }
 
 fn extract_counter(line: &str, name: &str) -> Option<u64> {
@@ -172,16 +209,26 @@ fn fatal_error(line: &str) -> Option<String> {
     let message = if lower.contains("auth_failed") || lower.contains("authentication failed") {
         "Authentication failed. Check your username and password."
     } else if lower.contains("cannot acquire tap handle") {
-        "Windows VPN adapter could not be opened. Close other VPN connections or run this installer again to repair the bundled TAP driver."
-    } else if lower.contains("requires elevation")
-        || lower.contains("cannot modify route: error 5")
-        || lower.contains("nrpt_error")
+        "Windows enterprise gateway adapter could not be opened. Close other gateway connections or run this installer again to repair the bundled TAP driver."
+    } else if lower.contains("requires elevation") {
+        "Windows requires elevation to configure the enterprise gateway."
+    } else if lower
+        .split_once("cannot modify route: error ")
+        .is_some_and(|(_, code)| {
+            // IP Helper prints a decimal DWORD. 5010 (already exists) is not error 5.
+            code.trim_start()
+                .split(|c: char| !c.is_ascii_digit())
+                .next()
+                == Some("5")
+        })
     {
-        "Administrator privileges are required to configure VPN routes/DNS."
+        "Windows denied the enterprise gateway route change (error 5). Check network policies or contact IT."
+    } else if lower.contains("nrpt_error") {
+        "Windows could not apply the enterprise gateway DNS policy (NRPT). Check DNS policies or contact IT."
     } else if lower.contains("utun_error:") {
-        "Cannot create the macOS utun interface. Check administrator authorization and other VPN connections."
+        "Cannot create the macOS utun interface. Check administrator authorization and other gateway connections."
     } else if lower.contains("library not loaded:") {
-        "A bundled VPN runtime library is missing. Reinstall the client."
+        "A bundled client runtime library is missing. Reinstall the client."
     } else if lower.contains("[fatal-err]")
         || lower.contains("event: tun_setup_failed")
         || lower.contains("event: cert_verify_fail")
@@ -194,13 +241,19 @@ fn fatal_error(line: &str) -> Option<String> {
     Some(message.into())
 }
 
+fn supervisor_failure(status: std::process::ExitStatus, cancelled: bool) -> bool {
+    !cancelled || !status.success()
+}
+
 impl Controller {
     pub fn initialize_profiles(&self, path: std::path::PathBuf) -> Result<(), String> {
         *self.profiles.lock().unwrap() = Some(crate::profiles::Store::new(path)?);
         // Never reuse the legacy global account for an arbitrary profile.
         match crate::credentials::entry(&self.service)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(format!("Cannot retire legacy VPN credentials: {e}")),
+            Err(e) => Err(format!(
+                "Cannot retire legacy enterprise gateway credentials: {e}"
+            )),
         }
     }
     pub fn list_profiles(&self) -> Result<Value, String> {
@@ -211,6 +264,26 @@ impl Controller {
             .as_ref()
             .ok_or("Profile store is unavailable")?
             .list())
+    }
+    pub fn routing_policy(
+        &self,
+        id: &str,
+        revision: &str,
+        policy: Option<crate::routing::Policy>,
+    ) -> Result<crate::routing::Policy, String> {
+        let session = self.session.lock().unwrap();
+        let profiles = self.profiles.lock().unwrap();
+        let store = profiles.as_ref().ok_or("Profile store is unavailable")?;
+        if let Some(policy) = policy {
+            if self.uninstalling.load(Ordering::SeqCst)
+                || session.as_ref().is_some_and(|s| !s.thread.is_finished())
+            {
+                return Err("Disconnect before editing routing rules".into());
+            }
+            store.save_policy(id, revision, policy)
+        } else {
+            store.policy(&store.snapshot(id)?.profile)
+        }
     }
     pub fn import_profile(
         &self,
@@ -250,7 +323,9 @@ impl Controller {
             }
             "rename" => store.rename(id, name)?,
             "delete" => {
-                if id == "builtin" || !crate::profiles::import_enabled() {
+                if crate::profiles::builtin_content(id).is_some()
+                    || !crate::profiles::import_enabled()
+                {
                     return Err("This profile cannot be deleted".into());
                 }
                 if !running {
@@ -303,13 +378,13 @@ impl Controller {
         if let Some(old) = session.take() {
             let _ = old.thread.join();
         }
-        let snapshot = self
-            .profiles
-            .lock()
-            .unwrap()
-            .as_ref()
-            .ok_or("Profile store is unavailable")?
-            .snapshot(&options.profile_id)?;
+        let (snapshot, policy) = {
+            let profiles = self.profiles.lock().unwrap();
+            let store = profiles.as_ref().ok_or("Profile store is unavailable")?;
+            let snapshot = store.snapshot(&options.profile_id)?;
+            let policy = store.policy(&snapshot.profile)?;
+            (snapshot, policy)
+        };
         if snapshot.profile.requires_auth
             && (options.username.is_empty() || options.password.is_empty())
         {
@@ -332,11 +407,7 @@ impl Controller {
             data.state = "CONNECTING";
             data.started = None;
             data.last_error.clear();
-            data.assigned_ip = None;
-            data.gateway_addr = None;
-            data.bytes_in = 0;
-            data.bytes_out = 0;
-            data.metrics_available = false;
+            data.reset_network();
             data.log("system", "Connection requested (Tauri / OpenVPN 3).");
         }
         let cancel = Arc::new(AtomicBool::new(false));
@@ -344,7 +415,8 @@ impl Controller {
         let stop = cancel.clone();
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let thread = thread::spawn(move || {
-            if let Err(error) = controller.run_session(options, snapshot.content, &stop, generation)
+            if let Err(error) =
+                controller.run_session(options, snapshot.content, policy, &stop, generation)
             {
                 if !stop.load(Ordering::SeqCst) {
                     controller.data.lock().unwrap().error(error);
@@ -353,11 +425,7 @@ impl Controller {
             let mut data = controller.data.lock().unwrap();
             data.state = "DISCONNECTED";
             data.started = None;
-            data.assigned_ip = None;
-            data.gateway_addr = None;
-            data.bytes_in = 0;
-            data.bytes_out = 0;
-            data.metrics_available = false;
+            data.reset_network();
             data.log("system", "Connection stopped.");
         });
         *session = Some(Session { cancel, thread });
@@ -377,11 +445,7 @@ impl Controller {
         let mut data = self.data.lock().unwrap();
         data.state = "DISCONNECTED";
         data.started = None;
-        data.assigned_ip = None;
-        data.gateway_addr = None;
-        data.bytes_in = 0;
-        data.bytes_out = 0;
-        data.metrics_available = false;
+        data.reset_network();
         json!({ "ok": true, "state": "DISCONNECTED" })
     }
     pub fn status(&self) -> Value {
@@ -390,6 +454,7 @@ impl Controller {
             "bytesIn": data.bytes_in, "bytesOut": data.bytes_out,
             "metricsAvailable": data.metrics_available,
             "assignedIp": data.assigned_ip, "gatewayAddress": data.gateway_addr,
+            "vpnDns": data.vpn_dns,"routingMode":data.mode,
             "activeProfileId": data.active_profile, "activeProfileRevision": data.active_revision,
             "lastError": data.last_error, "engine": "openvpn3" })
     }
@@ -496,10 +561,17 @@ impl Controller {
         &self,
         options: ConnectOptions,
         profile: String,
+        policy: crate::routing::Policy,
         cancel: &AtomicBool,
         generation: u64,
     ) -> Result<(), String> {
         let directory = crate::profiles::private_tempdir("openvpn-session-")?;
+        let dns_session = uuid::Uuid::new_v4().to_string();
+        let dns_prefix = format!("TL-DNS/1 {dns_session} ");
+        let mut pending_dns = None;
+        let mut mode = crate::routing::Mode::Original;
+        let mode_marker = format!("TL-MODE/2 {dns_session} ");
+        let ready_marker = format!("TL-READY/2 {dns_session}");
         for name in [
             "request.json",
             "profile.ovpn",
@@ -530,7 +602,9 @@ impl Controller {
                         password: options.password.clone(),
                         parent_pid: std::process::id(),
                         profile_hash: crate::profiles::fingerprint(&profile),
-                        imported: options.profile_id != "builtin",
+                        profile_id: options.profile_id.clone(),
+                        dns_session: dns_session.clone(),
+                        policy: policy.clone(),
                     },
                 )
                 .map_err(|e| e.to_string())?;
@@ -541,6 +615,7 @@ impl Controller {
         let mut pending = Vec::new();
         let mut connected_once = false;
         let mut deadline = Instant::now() + Duration::from_secs(120); // includes macOS authorization dialog
+        let mut engine_disconnected = false;
         let mut stop_requested: Option<Instant> = None;
         let mut heartbeat = Instant::now();
         loop {
@@ -559,20 +634,37 @@ impl Controller {
                 if line.is_empty() {
                     continue;
                 }
+                // Consume private engine frames before logging or interpreting events.
+                if let Some(text) = line.strip_prefix(&mode_marker) {
+                    mode = serde_json::from_str(text).map_err(|e| e.to_string())?;
+                    continue;
+                }
+                let is_ready = line == ready_marker;
+                if line.starts_with("TL-NET/") || line.starts_with("TL-PREFIX/") {
+                    continue;
+                }
+                if line.starts_with("TL-DNS/") {
+                    if let Some(payload) = line.strip_prefix(&dns_prefix) {
+                        pending_dns = dns_endpoints(payload);
+                    }
+                    continue;
+                }
                 // Redact credentials even if a future engine emits them in a diagnostic.
                 if line.contains("[supervisor] OpenVPN process started.") {
                     deadline = Instant::now() + Duration::from_secs(45);
                     let _ = fs::remove_file(directory.path().join("request.json"));
                 }
                 let mut data = self.data.lock().unwrap();
-                data.log(
-                    "engine",
-                    if options.password.is_empty() {
-                        line.to_string()
-                    } else {
-                        line.replace(&options.password, "[redacted]")
-                    },
-                );
+                if !is_ready {
+                    data.log(
+                        "engine",
+                        if options.password.is_empty() {
+                            line.to_string()
+                        } else {
+                            line.replace(&options.password, "[redacted]")
+                        },
+                    );
+                }
                 if let Some(ip) = extract_assigned_ip(&line) {
                     data.assigned_ip = Some(ip);
                 }
@@ -594,7 +686,17 @@ impl Controller {
                         error.replace(&options.password, "[redacted]")
                     });
                     cancel.store(true, Ordering::SeqCst);
-                } else if connected(&line) && !cancel.load(Ordering::SeqCst) {
+                } else if ((mode == crate::routing::Mode::Original && connected(&line)) || is_ready)
+                    && !cancel.load(Ordering::SeqCst)
+                {
+                    data.mode = mode;
+                    if is_ready && !policy.vpn_dns.is_empty() {
+                        pending_dns =
+                            Some(policy.vpn_dns.iter().map(ToString::to_string).collect());
+                    }
+                    if data.state != "CONNECTED" || pending_dns.is_some() {
+                        data.vpn_dns = pending_dns.take();
+                    }
                     data.state = "CONNECTED";
                     data.started = Some(Instant::now());
                     drop(data);
@@ -626,25 +728,20 @@ impl Controller {
                     }
                     connected_once = true;
                 } else if line.contains("EVENT: RECONNECTING") {
+                    pending_dns = None;
                     let _ = fs::remove_file(directory.path().join("stats-enabled"));
                     data.state = "CONNECTING";
                     data.started = None;
-                    data.assigned_ip = None;
-                    data.gateway_addr = None;
-                    data.bytes_in = 0;
-                    data.bytes_out = 0;
-                    data.metrics_available = false;
+                    data.reset_network();
                     deadline = Instant::now() + Duration::from_secs(45);
                 } else if line.contains("EVENT: DISCONNECTED") {
                     let _ = fs::remove_file(directory.path().join("stats-enabled"));
                     data.state = "DISCONNECTED";
                     data.started = None;
-                    data.assigned_ip = None;
-                    data.gateway_addr = None;
-                    data.bytes_in = 0;
-                    data.bytes_out = 0;
-                    data.metrics_available = false;
-                    cancel.store(true, Ordering::SeqCst);
+                    data.reset_network();
+                    // The engine can disconnect during supervisor rollback. This
+                    // is not a user cancellation and must not mask a later crash.
+                    engine_disconnected = true;
                 }
             }
             if pending.len() > 65536 {
@@ -658,41 +755,61 @@ impl Controller {
                     .error("Connection timed out. Check the connection logs.");
                 cancel.store(true, Ordering::SeqCst);
             }
-            if cancel.load(Ordering::SeqCst) && stop_requested.is_none() {
+            if (engine_disconnected || cancel.load(Ordering::SeqCst)) && stop_requested.is_none() {
                 let _ = fs::remove_file(directory.path().join("stats-enabled"));
                 let _ = fs::write(directory.path().join("stop"), b"stop");
                 stop_requested = Some(Instant::now());
             }
+            // Check process completion before reading the final report. Otherwise
+            // the report can be written between the read and try_wait.
+            let supervisor_exit = launcher.try_wait().map_err(|e| e.to_string())?;
             if let Ok(result) = fs::read(directory.path().join("exit.json")) {
                 if let Ok(value) = serde_json::from_slice::<Value>(&result) {
-                    if !cancel.load(Ordering::SeqCst) {
-                        if let Some(error) = value["error"].as_str() {
-                            self.data.lock().unwrap().error(error);
-                        } else if !connected_once || value["code"].as_i64() != Some(0) {
-                            self.data
-                                .lock()
-                                .unwrap()
-                                .error(format!("OpenVPN process exited (code={}).", value["code"]));
+                    // A failed routing setup can trigger DISCONNECTED before
+                    // the supervisor publishes its specific reason for stopping.
+                    if let Some(error) = value["error"].as_str() {
+                        let mut data = self.data.lock().unwrap();
+                        if data.last_error.is_empty() {
+                            data.error(error);
                         }
+                    } else if !cancel.load(Ordering::SeqCst)
+                        && (!connected_once
+                            || engine_disconnected
+                            || value["code"].as_i64() != Some(0))
+                    {
+                        self.data
+                            .lock()
+                            .unwrap()
+                            .error(format!("OpenVPN process exited (code={}).", value["code"]));
                     }
                     let _ = launcher.wait();
                     break;
                 }
             }
-            if let Ok(Some(status)) = launcher.try_wait() {
-                if !cancel.load(Ordering::SeqCst) {
+            if let Some(status) = supervisor_exit {
+                if supervisor_failure(status, cancel.load(Ordering::SeqCst)) {
                     let mut message = String::new();
                     if let Some(mut stderr) = launcher.stderr.take() {
                         let _ = stderr.read_to_string(&mut message);
                     }
-                    self.data.lock().unwrap().error(format!(
-                        "VPN supervisor exited ({status}). {}",
+                    let mut data = self.data.lock().unwrap();
+                    let reason = format!(
+                        "Gateway supervisor exited without a final report ({status}). {}",
                         message.trim()
-                    ));
+                    );
+                    if data.last_error.is_empty() {
+                        data.error(reason);
+                    } else {
+                        data.log("system", reason);
+                    }
                 }
                 break;
             }
-            if stop_requested.is_some_and(|at| at.elapsed() > Duration::from_secs(8)) {
+            // Managed sessions may have thousands of routes to release. Do not kill
+            // the supervisor halfway through rollback or race a new connection.
+            if mode == crate::routing::Mode::Original
+                && stop_requested.is_some_and(|at| at.elapsed() > Duration::from_secs(8))
+            {
                 let _ = launcher.kill();
                 let _ = launcher.wait();
                 break;
@@ -706,6 +823,36 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dns_reports_preserve_order_ports_and_absence() {
+        assert_eq!(
+            dns_endpoints(
+                r#"["192.168.7.2","fd00::1","192.168.7.2","[fd00::2]:5353","10.0.0.1:53"]"#
+            )
+            .unwrap(),
+            ["192.168.7.2", "fd00::1", "[fd00::2]:5353", "10.0.0.1:53"]
+        );
+        assert_eq!(dns_endpoints("[]"), Some(vec![]));
+        for invalid in [
+            r#"["::"]"#,
+            r#"["10.0.0.1","bad"]"#,
+            r#"["1.1.1.1:0"]"#,
+            "PUSH_REPLY,dhcp-option DNS 10.0.0.1",
+        ] {
+            assert_eq!(dns_endpoints(invalid), None);
+        }
+    }
+
+    #[test]
+    fn reset_drops_previous_profile_dns() {
+        let mut data = Data {
+            vpn_dns: dns_endpoints(r#"["192.168.7.2"]"#),
+            ..Data::default()
+        };
+        data.reset_network();
+        assert!(data.vpn_dns.is_none());
+    }
+
     #[test]
     fn only_confirmed_connections_count() {
         assert!(connected("EVENT: CONNECTED user@server"));
@@ -762,8 +909,33 @@ mod tests {
             .contains("installer"));
         assert!(fatal_error("Cannot modify route: error 5")
             .unwrap()
-            .contains("Administrator"));
+            .contains("error 5"));
         assert!(fatal_error("WARNING: failed to enable optional feature").is_none());
+    }
+    #[test]
+    #[cfg(windows)]
+    fn worker_crash_is_reported_even_during_teardown() {
+        use std::os::windows::process::ExitStatusExt;
+        use std::process::ExitStatus;
+        assert!(supervisor_failure(ExitStatus::from_raw(0xc0000005), true));
+        assert!(supervisor_failure(ExitStatus::from_raw(0xc0000005), false));
+        assert!(!supervisor_failure(ExitStatus::from_raw(0), true));
+    }
+
+    #[test]
+    fn route_errors_use_complete_codes_and_dns_policy_has_its_own_message() {
+        for code in [50, 53, 5010, 50000] {
+            assert!(fatal_error(&format!("IPHelper: cannot modify route: error {code}")).is_none());
+        }
+        assert!(fatal_error("cannot modify route: error 5.")
+            .unwrap()
+            .contains("error 5"));
+        assert!(fatal_error("nrpt_error: cannot open NRPT base key")
+            .unwrap()
+            .contains("NRPT"));
+        assert!(fatal_error("operation requires elevation")
+            .unwrap()
+            .contains("elevation"));
     }
     #[test]
     fn logs_are_bounded_and_idle_status_has_no_fake_traffic() {

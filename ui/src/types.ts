@@ -23,15 +23,21 @@ export type VpnStats = {
   metricsAvailable: boolean;
   assignedIp: string | null;
   gatewayAddress: string | null;
+  vpnDns: string[] | null;
+  routingMode?: RoutingMode;
 };
 
-export type VpnStatus = Omit<VpnStats, 'metricsAvailable' | 'assignedIp' | 'gatewayAddress'> & {
+export type VpnStatus = Omit<
+  VpnStats,
+  'metricsAvailable' | 'assignedIp' | 'gatewayAddress' | 'vpnDns'
+> & {
   activeProfileId?: string | null;
   activeProfileRevision?: string | null;
   state: VpnState;
   metricsAvailable?: boolean;
   assignedIp?: string | null;
   gatewayAddress?: string | null;
+  vpnDns?: string[] | null;
   lastError?: string;
 };
 
@@ -66,7 +72,19 @@ export type InstallationState = {
   platform: string;
 };
 
+export type RoutingMode = 'original' | 'smart' | 'china-direct' | 'include-only' | 'global';
+export type RoutingPolicy = {
+  mode: RoutingMode;
+  location: 'auto' | 'china' | 'overseas';
+  regionUrl: string;
+  forceVpn: string[];
+  forceDirect: string[];
+  vpnDns: string[];
+};
 export interface DesktopApi {
+  updateTray?(locale: 'zh' | 'en'): Promise<void>;
+  routingPolicy(id: string, revision: string, policy?: RoutingPolicy): Promise<RoutingPolicy>;
+  routingPreview(policy: RoutingPolicy, target: string): Promise<string>;
   listProfiles(): Promise<ProfileList>;
   importProfile(): Promise<ProfileList>;
   selectProfile(id: string): Promise<ProfileList>;
@@ -99,6 +117,8 @@ export type VpnProfile = {
 };
 
 export type ProfileList = {
+  edition?: string;
+  routingEditable?: boolean;
   profiles: VpnProfile[];
   selectedProfileId: string | null;
   capabilities: {

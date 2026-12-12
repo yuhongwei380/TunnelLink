@@ -606,7 +606,7 @@ pub fn parse(
     allow_external: bool,
 ) -> Result<Parsed, String> {
     if input.len() > MAX_PROFILE || input.contains('\0') || input.trim().is_empty() {
-        return Err("Empty, binary or oversized VPN profile".into());
+        return Err("Empty, binary or oversized enterprise gateway profile".into());
     }
     let mut output = String::new();
     let mut blocks = HashSet::new();

@@ -60,7 +60,8 @@ pub fn is_local_address(value: &str) -> bool {
 impl LogPrivacy {
     /// Recreate per session so imported profiles never inherit builtin masking.
     pub fn for_profile(profile_id: &str, profile: &str, builtin_enabled: bool) -> Self {
-        let alias = (builtin_enabled && profile_id == "builtin").then(|| "[hidden]".into());
+        let alias = (builtin_enabled && matches!(profile_id, "builtin" | "demo"))
+            .then(|| "[hidden]".into());
         Self::new(alias, profile)
     }
 

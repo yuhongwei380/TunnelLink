@@ -4,6 +4,10 @@ import type { DesktopApi } from './types';
 // Keep the view independent of the desktop transport and keep browser preview inert.
 if (isTauri()) {
   const api: DesktopApi = {
+    updateTray: (locale) => invoke('app_update_tray', { locale }),
+    routingPolicy: (id, revision, policy) =>
+      invoke('vpn_routing_policy', { id, revision, policy: policy ?? null }),
+    routingPreview: (policy, target) => invoke('vpn_routing_preview', { policy, target }),
     listProfiles: () => invoke('vpn_list_profiles'),
     importProfile: () => invoke('vpn_import_profile'),
     selectProfile: (id) => invoke('vpn_select_profile', { id }),

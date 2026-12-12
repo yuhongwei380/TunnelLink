@@ -140,7 +140,7 @@ for dep in "${deps[@]}"; do
 done
 
 node "$PROJECT_ROOT/make/macos/verify-runtime.mjs" "$OUTPUT_BIN"
-node "$PROJECT_ROOT/make/record-engine-build.mjs" "$SRC_DIR" "$OUTPUT_BIN" "$(uname -m)"
+OPENVPN3_MACOS_DEPLOYMENT_TARGET="$MACOS_DEPLOYMENT_TARGET" node "$PROJECT_ROOT/make/record-engine-build.mjs" "$SRC_DIR" "$OUTPUT_BIN" "$(uname -m)"
 
 echo "Done. ovpncli available at: $OUTPUT_BIN"
 echo "Source and compiler cache retained: $WORKDIR"

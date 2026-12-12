@@ -23,6 +23,9 @@ export function parseOptions(args) {
     args,
     options: {
       platform: { type: 'string' },
+      edition: { type: 'string' },
+      'update-rules': { type: 'boolean' },
+      'offline-rules': { type: 'boolean' },
       profile: { type: 'string' },
       'builtin-profile': { type: 'string' },
       'profile-import': { type: 'string' },
@@ -40,6 +43,20 @@ export function parseOptions(args) {
   if (values.platform && !['windows', 'macos', 'auto'].includes(values.platform)) {
     throw new Error('--platform must be windows, macos, or auto.');
   }
+  if (
+    values.edition !== undefined &&
+    !['employee', 'demo', 'developer', 'all'].includes(values.edition)
+  )
+    throw Error('Unknown --edition');
+  if (
+    values.edition &&
+    (values.profile !== undefined ||
+      values['builtin-profile'] !== undefined ||
+      values['profile-import'] !== undefined)
+  )
+    throw Error('--edition cannot be combined with profile overrides');
+  if (values['offline-rules'] && values['update-rules'])
+    throw Error('Conflicting rule update options');
   if (values['force-engine'] && values['skip-engine']) {
     throw new Error('--force-engine and --skip-engine cannot be combined.');
   }
@@ -52,6 +69,8 @@ export function parseOptions(args) {
         return [key === 'builtin-profile' ? 'builtinProfile' : 'profileImport', value];
       }),
     ),
+    ...(values.edition && { edition: values.edition }),
+    ...(values['update-rules'] && { updateRules: true }),
     platform: values.platform,
     profile: values.profile,
     prepareOnly: Boolean(values['prepare-only']),
@@ -428,9 +447,10 @@ export async function prepareLocalSource({
   profile,
   branding,
   logPrivacy,
+  routing,
   features,
 }) {
-  const sourceDir = path.join(root, '.cache/work', platform, 'source');
+  const sourceDir = path.join(root, '.cache/work', platform, routing?.edition ?? '', 'source');
   const relativeSource = path.relative(root, sourceDir);
   if (!relativeSource || relativeSource.startsWith('..') || path.isAbsolute(relativeSource)) {
     throw new Error(`Unsafe local source directory: ${sourceDir}`);
@@ -468,6 +488,19 @@ export async function prepareLocalSource({
         path.join(stagingDir, 'resources/settings/client-features.json'),
         JSON.stringify(features, null, 2),
       );
+    }
+    if (routing) {
+      await fs.writeFile(
+        path.join(stagingDir, 'resources/settings/routing.json'),
+        JSON.stringify(routing),
+        { mode: 0o600 },
+      );
+      if (routing.edition === 'demo') {
+        await fs.writeFile(
+          path.join(stagingDir, 'resources/routing/cn.json'),
+          JSON.stringify({ domain: [], full: [], regexp: [], networks: [] }),
+        );
+      }
     }
     if (branding) {
       await fs.writeFile(path.join(stagingDir, 'resources/settings/app-branding.json'), branding);
@@ -620,7 +653,7 @@ export async function collectArtifacts({ root, prepared }) {
     artifacts.push({ file: name, bytes: stat.size, sha256: entry.sha256 });
   }
   const builtAt = new Date().toISOString();
-  const outputDir = path.join(root, 'build_dist', prepared.platform);
+  const outputDir = path.join(root, 'build_dist', prepared.platform, prepared.edition ?? '');
   await fs.mkdir(outputDir, { recursive: true, mode: 0o700 });
   // build_dist/<platform> holds exactly the installers of this build: repeated
   // builds replace the same-name installer in place, and stale files from
@@ -636,6 +669,7 @@ export async function collectArtifacts({ root, prepared }) {
   }
   const manifest = {
     builtAt,
+    ...(prepared.edition && { edition: prepared.edition }),
     platform: prepared.platform,
     architecture: process.arch,
     upstream: prepared.upstream,

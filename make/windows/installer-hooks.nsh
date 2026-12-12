@@ -1,4 +1,13 @@
 !include "x64.nsh"
+!include "WinVer.nsh"
+
+!macro NSIS_HOOK_PREINSTALL
+  ${Unless} ${AtLeastWin10}
+    MessageBox MB_OK|MB_ICONSTOP "Tunnel Link requires Windows 10 or later." /SD IDOK
+    SetErrorLevel 1
+    Abort "Unsupported Windows version."
+  ${EndUnless}
+!macroend
 
 !macro NSIS_HOOK_POSTINSTALL
   DetailPrint "Preparing the VPN network adapter..."

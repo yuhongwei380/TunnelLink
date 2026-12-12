@@ -1,9 +1,8 @@
+import { Dropdown } from './Dropdown';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
-  Check,
-  ChevronDown,
   Copy,
   Download,
   LockKeyhole,
@@ -30,30 +29,29 @@ type Props = {
 export function LogsDialog({ open, t, onClose, onNotify }: Props) {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [logsError, setLogsError] = useState('');
-  const [logsLoading, setLogsLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [paused, setPaused] = useState(false);
   const [query, setQuery] = useState('');
   const [logFilter, setLogFilter] = useState<LogFilter>('all');
   const [exportRange, setExportRange] = useState<5 | 30 | 60>(5);
   const [exporting, setExporting] = useState(false);
-  const [rangeMenuOpen, setRangeMenuOpen] = useState(false);
-  const logsPending = useRef(false);
+  const pendingRequest = useRef<number | null>(null);
   const pausedRef = useRef(false);
   const requestVersion = useRef(0);
   const logsDialogRef = useDialog(open);
   const consoleRef = useRef<HTMLElement>(null);
-  const exportControlRef = useRef<HTMLDivElement>(null);
-  const rangeButtonRef = useRef<HTMLButtonElement>(null);
   const followLatest = useRef(true);
   const isDesktop = Boolean(window.vpn);
   const errorCount = logs.filter(isErrorLog).length;
 
   const loadLogs = useCallback(
-    async (automatic = false) => {
-      if (!window.vpn || logsPending.current || (automatic && pausedRef.current)) return;
-      const version = requestVersion.current;
-      logsPending.current = true;
-      setLogsLoading(true);
+    async (source: 'poll' | 'refresh' | 'clear') => {
+      if (!window.vpn) return;
+      if (source === 'poll' && (pendingRequest.current !== null || pausedRef.current)) return;
+      // A manual refresh or clear supersedes any older background snapshot.
+      const version = ++requestVersion.current;
+      pendingRequest.current = version;
+      if (source !== 'poll') setRefreshing(source === 'refresh');
       try {
         const result = await window.vpn.getLogs();
         // Pausing also freezes the result of an automatic request already in flight.
@@ -61,13 +59,13 @@ export function LogsDialog({ open, t, onClose, onNotify }: Props) {
         if (!result.ok) throw new Error();
         const entries = result.logs.map((entry) => ({
           ...entry,
-          line: localizeConnectionError(entry.line, t.authenticationFailed),
+          line: localizeConnectionError(entry.line, t),
         }));
         if (result.lastError) {
           entries.push({
             ts: '',
             source: 'status',
-            line: localizeConnectionError(result.lastError, t.authenticationFailed),
+            line: localizeConnectionError(result.lastError, t),
           });
         }
         setLogs(entries);
@@ -75,11 +73,13 @@ export function LogsDialog({ open, t, onClose, onNotify }: Props) {
       } catch {
         if (version === requestVersion.current) setLogsError(t.loadLogsFailed);
       } finally {
-        setLogsLoading(false);
-        logsPending.current = false;
+        if (pendingRequest.current === version) {
+          pendingRequest.current = null;
+          if (source === 'refresh') setRefreshing(false);
+        }
       }
     },
-    [t.loadLogsFailed],
+    [t],
   );
 
   useEffect(() => {
@@ -88,33 +88,13 @@ export function LogsDialog({ open, t, onClose, onNotify }: Props) {
       requestVersion.current += 1;
       pausedRef.current = false;
       setPaused(false);
-      setRangeMenuOpen(false);
     }
   }, [open]);
 
   useEffect(() => {
-    if (!rangeMenuOpen) return;
-    const closeOnOutsideClick = (event: PointerEvent) => {
-      if (!exportControlRef.current?.contains(event.target as Node)) setRangeMenuOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.stopPropagation();
-      setRangeMenuOpen(false);
-      rangeButtonRef.current?.focus();
-    };
-    document.addEventListener('pointerdown', closeOnOutsideClick);
-    document.addEventListener('keydown', closeOnEscape, true);
-    return () => {
-      document.removeEventListener('pointerdown', closeOnOutsideClick);
-      document.removeEventListener('keydown', closeOnEscape, true);
-    };
-  }, [rangeMenuOpen]);
-
-  useEffect(() => {
     if (!open || paused) return;
-    void loadLogs(true);
-    const timer = window.setInterval(() => void loadLogs(true), 1000);
+    void loadLogs('poll');
+    const timer = window.setInterval(() => void loadLogs('poll'), 1000);
     return () => window.clearInterval(timer);
   }, [open, paused, loadLogs]);
 
@@ -129,7 +109,7 @@ export function LogsDialog({ open, t, onClose, onNotify }: Props) {
     try {
       const result = await window.vpn.clearLogs();
       if (!result.ok) throw new Error();
-      await loadLogs();
+      await loadLogs('clear');
     } catch {
       onNotify(t.clearFailed);
     }
@@ -164,7 +144,6 @@ export function LogsDialog({ open, t, onClose, onNotify }: Props) {
     { value: 30 as const, label: t.last30Minutes },
     { value: 60 as const, label: t.last1Hour },
   ];
-  const selectedRangeLabel = exportRanges.find(({ value }) => value === exportRange)?.label;
 
   return (
     <dialog
@@ -235,40 +214,15 @@ export function LogsDialog({ open, t, onClose, onNotify }: Props) {
             >
               {paused ? <Play size={16} /> : <Pause size={16} />}
             </button>
-            <div className="logs-export-control" ref={exportControlRef}>
-              <button
-                ref={rangeButtonRef}
-                className="logs-range-button"
-                onClick={() => setRangeMenuOpen((value) => !value)}
-                aria-haspopup="menu"
-                aria-expanded={rangeMenuOpen}
-                aria-label={`${t.exportRange}: ${selectedRangeLabel}`}
-                title={t.exportRange}
+            <div className="logs-export-control">
+              <Dropdown
+                compact
+                label={t.exportRange}
+                value={exportRange}
+                options={exportRanges}
                 disabled={!isDesktop || exporting}
-              >
-                <span>{selectedRangeLabel}</span>
-                <ChevronDown size={14} className={rangeMenuOpen ? 'is-open' : ''} />
-              </button>
-              {rangeMenuOpen && (
-                <div className="logs-range-menu" role="menu" aria-label={t.exportRange}>
-                  <span className="logs-range-menu-label">{t.exportRange}</span>
-                  {exportRanges.map(({ value, label }) => (
-                    <button
-                      key={value}
-                      role="menuitemradio"
-                      aria-checked={exportRange === value}
-                      onClick={() => {
-                        setExportRange(value);
-                        setRangeMenuOpen(false);
-                        rangeButtonRef.current?.focus();
-                      }}
-                    >
-                      <span>{label}</span>
-                      {exportRange === value && <Check size={15} />}
-                    </button>
-                  ))}
-                </div>
-              )}
+                onChange={(range) => setExportRange(range)}
+              />
               <button
                 className="logs-export-button"
                 onClick={() => void exportLogs()}
@@ -281,12 +235,12 @@ export function LogsDialog({ open, t, onClose, onNotify }: Props) {
               </button>
             </div>
             <button
-              onClick={() => void loadLogs()}
-              disabled={!isDesktop || logsLoading}
+              onClick={() => void loadLogs('refresh')}
+              disabled={!isDesktop || refreshing}
               title={t.refresh}
               aria-label={t.refresh}
             >
-              <RefreshCw size={16} className={logsLoading ? 'spin' : ''} />
+              <RefreshCw size={16} className={refreshing ? 'spin' : ''} />
             </button>
             <button
               onClick={copyLogs}

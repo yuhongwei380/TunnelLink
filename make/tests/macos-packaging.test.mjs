@@ -70,6 +70,7 @@ test('macOS DMG presents the standard Applications drag target', async () => {
   const config = JSON.parse(
     await fs.readFile(path.join(projectRoot, 'ui/src-tauri/tauri.macos.conf.json'), 'utf8'),
   );
+  assert.equal(config.bundle.macOS.minimumSystemVersion, '26.0');
   assert.equal(config.bundle.macOS.signingIdentity, '-');
   assert.deepEqual(config.bundle.macOS.dmg, {
     windowSize: { width: 660, height: 400 },

@@ -1,6 +1,7 @@
+import { useProfileRouting } from './hooks/useProfileRouting';
 import { EmptyProfiles, ProfileManager } from './components/ProfileManager';
 import type { ProfileList } from './types';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { ChevronRight, Globe, Info, LayoutDashboard, Terminal, X } from 'lucide-react';
 import { AboutDialog, AGREEMENT_REVISION } from './components/AboutDialog';
@@ -31,7 +32,7 @@ export default function App() {
   };
   const [uiCopy, setUiCopy] = useState<UiCopy>(() => defaultUiCopy);
 
-  const t = getMessages(locale, uiCopy);
+  const t = useMemo(() => getMessages(locale, uiCopy), [locale, uiCopy]);
   const [logsOpen, setLogsOpen] = useState(false);
   const [exitPromptOpen, setExitPromptOpen] = useState(false);
   const [toast, setToast] = useState('');
@@ -55,6 +56,8 @@ export default function App() {
       .then(setProfiles)
       .catch((e) => setToast(String(e)));
   }, []);
+  const routing = useProfileRouting(profiles?.edition === 'demo' ? undefined : selectedProfile);
+  const [switchTarget, setSwitchTarget] = useState('');
   const profileAction = async (
     action: 'import' | 'select' | 'rename' | 'delete',
     id = '',
@@ -63,6 +66,8 @@ export default function App() {
     if (!window.vpn || profileBusy) return false;
     setProfileBusy(true);
     try {
+      const switching = action === 'select' && status === 'CONNECTED' && id !== selectedProfile?.id;
+      if (switching && !(await stopConnection())) return false;
       const result =
         action === 'import'
           ? await window.vpn.importProfile()
@@ -72,6 +77,7 @@ export default function App() {
               ? await window.vpn.renameProfile(id, name)
               : await window.vpn.deleteProfile(id);
       setProfiles(result);
+      if (switching) setSwitchTarget(id);
       return true;
     } catch (error) {
       if (action === 'rename' || action === 'delete') throw error;
@@ -98,10 +104,27 @@ export default function App() {
     credentials,
     setCredentials,
     toggle,
+    stopConnection,
     connect,
   } = useVpnConnection(t, setToast, selectedProfile);
+  useEffect(() => {
+    if (
+      switchTarget &&
+      selectedProfile?.id === switchTarget &&
+      status === 'DISCONNECTED' &&
+      !profileBusy &&
+      !routing.loading &&
+      !busy
+    ) {
+      setSwitchTarget('');
+      if (!routing.requireLocation()) void toggle();
+    }
+  }, [switchTarget, selectedProfile?.id, status, profileBusy, busy, toggle, routing]);
   const clientVersion = meta.version || release.version;
   const isDesktop = Boolean(window.vpn);
+  useEffect(() => {
+    void window.vpn?.updateTray?.(locale).catch(() => {});
+  }, [locale, status]);
   const appTitle = t.appTitle;
 
   useEffect(() => {
@@ -191,6 +214,7 @@ export default function App() {
       setAboutOpen(true);
       return;
     }
+    if (status === 'DISCONNECTED' && routing.requireLocation()) return;
     void toggle();
   };
 
@@ -299,7 +323,16 @@ export default function App() {
               <>
                 <ProfileManager
                   data={profiles}
+                  routing={routing}
+                  connectedStats={status === 'CONNECTED' ? stats : undefined}
                   locale={locale}
+                  canSwitch={
+                    status === 'CONNECTED' &&
+                    !busy &&
+                    !authOpen &&
+                    !uninstallBusy &&
+                    (profiles?.profiles.length ?? 0) > 1
+                  }
                   locked={status !== 'DISCONNECTED' || busy || authOpen || uninstallBusy}
                   pending={profileBusy}
                   onAction={profileAction}
@@ -311,7 +344,12 @@ export default function App() {
                   stats={stats}
                   statusError={statusError}
                   busy={busy || profileBusy}
-                  disabled={!selectedProfile || Boolean(selectedProfile.error)}
+                  configuredRouting={routing.policy}
+                  disabled={
+                    !selectedProfile ||
+                    Boolean(selectedProfile.error) ||
+                    (status === 'DISCONNECTED' && routing.loading)
+                  }
                   profile={selectedProfile}
                   action={action}
                   t={selectedProfile ? { ...t, connect: locale === 'zh' ? '连接' : 'Connect' } : t}
@@ -319,7 +357,7 @@ export default function App() {
                   onSwitchUser={() => {
                     if (installRequired) setInstallPromptOpen(true);
                     else if (agreementRequired) setAboutOpen(true);
-                    else switchUser();
+                    else if (status !== 'DISCONNECTED' || !routing.requireLocation()) switchUser();
                   }}
                 />
               </>
@@ -331,6 +369,9 @@ export default function App() {
               {t.desktopOnly}
             </div>
           )}
+          <footer className="workspace-footer">
+            <span className="workspace-copyright">{t.copyright}</span>
+          </footer>
         </div>
       </div>
 

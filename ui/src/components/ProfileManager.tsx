@@ -1,13 +1,18 @@
 import { useState } from 'react';
 import { FileUp, Plus, Settings2, X } from 'lucide-react';
 import { useDialog } from '../hooks/useDialog';
-import type { ProfileList } from '../types';
+import type { ProfileList, VpnStats } from '../types';
+import type { ProfileRouting } from '../hooks/useProfileRouting';
+import { RoutingDialog } from './RoutingDialog';
 import { ProfileSelect } from './ProfileSelect';
 
 type Props = {
   data: ProfileList | null;
+  routing: ProfileRouting;
+  connectedStats?: VpnStats;
   locale: 'zh' | 'en';
   locked: boolean;
+  canSwitch?: boolean;
   pending: boolean;
   onAction: (
     action: 'import' | 'select' | 'rename' | 'delete',
@@ -46,7 +51,16 @@ export function EmptyProfiles({
   );
 }
 
-export function ProfileManager({ data, locale, locked, pending, onAction }: Props) {
+export function ProfileManager({
+  data,
+  routing,
+  connectedStats,
+  locale,
+  locked,
+  pending,
+  onAction,
+  canSwitch,
+}: Props) {
   const cn = locale === 'zh';
   const [open, setOpen] = useState(false);
   const [operation, setOperation] = useState<{ id: string; action: 'rename' | 'delete' } | null>(
@@ -83,18 +97,44 @@ export function ProfileManager({ data, locale, locked, pending, onAction }: Prop
 
   const dialog = useDialog(open);
   const selected = data?.profiles.find((p) => p.id === data.selectedProfileId);
+  if (data?.edition === 'demo') return null;
   return (
     <section className="profile-panel" aria-label={cn ? '连接配置' : 'Connection profiles'}>
       <div className="profile-picker-row">
-        <span className="profile-picker-label">{cn ? '连接配置' : 'Connection profile'}</span>
-        <ProfileSelect
-          profiles={data?.profiles || []}
-          selectedId={data?.selectedProfileId || null}
-          locale={locale}
-          disabled={locked || pending || !data}
-          onSelect={(id) => void onAction('select', id)}
-        />
+        {data?.edition === 'employee' ? (
+          <strong className="profile-select-value">{selected?.displayName}</strong>
+        ) : (
+          <>
+            <span className="profile-picker-label">
+              {canSwitch
+                ? cn
+                  ? '切换连接'
+                  : 'Switch gateway'
+                : cn
+                  ? '连接配置'
+                  : 'Connection profile'}
+            </span>
+            <ProfileSelect
+              profiles={data?.profiles || []}
+              selectedId={data?.selectedProfileId || null}
+              locale={locale}
+              disabled={(locked && !canSwitch) || pending || !data}
+              onSelect={(id) => void onAction('select', id)}
+            />
+          </>
+        )}
         <div className="profile-toolbar-actions">
+          {selected && (
+            <RoutingDialog
+              key={selected.id + selected.revision}
+              routing={routing}
+              profile={selected}
+              connectedStats={connectedStats}
+              cn={cn}
+              locked={locked || pending}
+              editable={data?.routingEditable ?? true}
+            />
+          )}
           {data?.capabilities.profileImport.enabled && (
             <button
               type="button"
@@ -106,16 +146,18 @@ export function ProfileManager({ data, locale, locked, pending, onAction }: Prop
               {cn ? '导入' : 'Import'}
             </button>
           )}
-          <button
-            type="button"
-            className="profile-toolbar-button"
-            disabled={!data || pending}
-            onClick={() => setOpen(true)}
-            aria-haspopup="dialog"
-          >
-            <Settings2 size={16} aria-hidden="true" />
-            {cn ? '配置管理' : 'Manage profiles'}
-          </button>
+          {data?.edition !== 'employee' && (
+            <button
+              type="button"
+              className="profile-toolbar-button"
+              disabled={!data || pending}
+              onClick={() => setOpen(true)}
+              aria-haspopup="dialog"
+            >
+              <Settings2 size={16} aria-hidden="true" />
+              {cn ? '配置管理' : 'Manage profiles'}
+            </button>
+          )}
         </div>
       </div>
       {selected && (selected.description || selected.error) && (
