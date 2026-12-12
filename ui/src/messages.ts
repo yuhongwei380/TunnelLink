@@ -3,7 +3,7 @@ import type { Locale, UiCopy } from './ui-copy';
 export const MESSAGES = {
   zh: {
     appTitle: 'Tunnel Link',
-    copyright: '©2026 Power by Openvpn3 Core',
+    copyright: '© 2026 Powered by OpenVPN 3 Core',
     workspace: '企业网络访问',
     connection: '连接概览',
     diagnostics: '日志',
@@ -161,7 +161,7 @@ export const MESSAGES = {
   },
   en: {
     appTitle: 'Tunnel Link',
-    copyright: '©2026 Power by Openvpn3 Core',
+    copyright: '© 2026 Powered by OpenVPN 3 Core',
     workspace: 'ENTERPRISE ACCESS',
     connection: 'Connection',
     diagnostics: 'Logs',

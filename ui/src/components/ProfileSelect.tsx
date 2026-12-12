@@ -59,6 +59,7 @@ export function ProfileSelect({ profiles, selectedId, disabled, locale, onSelect
         type="button"
         className="profile-select-trigger"
         role="combobox"
+        title={selected?.displayName}
         aria-label={cn ? '连接配置' : 'Connection profile'}
         aria-haspopup="listbox"
         aria-expanded={expanded}
@@ -125,7 +126,9 @@ export function ProfileSelect({ profiles, selectedId, disabled, locale, onSelect
               }}
             >
               <span className="profile-option-copy">
-                <span className="profile-option-name">{profile.displayName}</span>
+                <span className="profile-option-name" title={profile.displayName}>
+                  {profile.displayName}
+                </span>
                 <span className="profile-option-meta">
                   {profile.error
                     ? cn

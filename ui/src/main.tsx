@@ -2,6 +2,9 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import './index.css';
+import './styles/logs.css';
+import './styles/profiles.css';
+import './styles/desktop.css';
 import './desktop';
 import appIcon from '../../resources/brand/app-icon.svg';
 
