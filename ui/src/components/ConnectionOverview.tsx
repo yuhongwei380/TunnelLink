@@ -1,9 +1,9 @@
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  Pencil,
+  UserRoundCog,
   Clock3,
-  Check,
+  Unplug,
   LoaderCircle,
   LockKeyhole,
   Power,
@@ -93,23 +93,26 @@ export function ConnectionOverview({
               </span>
             </div>
           </div>
-          <div className="connection-account-row">
-            <div className="connection-account-info">
-              <span>{t.currentUser}</span>
-              <strong title={connectedUsername}>{connectedUsername || '—'}</strong>
+          {profile?.requiresAuth && (
+            <div className="connection-account-row">
+              <div className="connection-account-info">
+                <span>{t.currentUser}</span>
+                <strong title={connectedUsername}>{connectedUsername || '—'}</strong>
+              </div>
+              <button
+                type="button"
+                className="switch-user-button"
+                onClick={onSwitchUser}
+                disabled={disabled || busy || connecting || stopping}
+                aria-haspopup="dialog"
+                aria-label={t.switchUser}
+                title={t.switchUser}
+              >
+                <UserRoundCog size={16} aria-hidden="true" />
+                {t.switchUser}
+              </button>
             </div>
-            <button
-              type="button"
-              className="switch-user-button"
-              onClick={onSwitchUser}
-              disabled={disabled || busy || connecting || stopping || !profile?.requiresAuth}
-              aria-haspopup="dialog"
-              aria-label={t.switchUser}
-              title={t.switchUser}
-            >
-              <Pencil size={14} strokeWidth={1.7} aria-hidden="true" />
-            </button>
-          </div>
+          )}
           <p className="connection-state-copy">
             {connected ? t.connectedDesc : connecting ? t.connectingDesc : t.offlineDesc}
           </p>
@@ -124,7 +127,7 @@ export function ConnectionOverview({
                 {busy || connecting || stopping ? (
                   <LoaderCircle size={18} className="spin" />
                 ) : connected ? (
-                  <Check size={18} />
+                  <Unplug size={18} />
                 ) : (
                   <Power size={18} />
                 )}
@@ -197,7 +200,7 @@ export function ConnectionOverview({
                   <Clock3 size={17} />
                 </span>
               </div>
-              <strong className="time-value">{formatTime(stats.uptime)}</strong>
+              <strong className="time-value">{connected ? formatTime(stats.uptime) : '—'}</strong>
               <small>{t.durationHint}</small>
             </div>
             <div className="metric-card">
@@ -208,10 +211,10 @@ export function ConnectionOverview({
                 </span>
               </div>
               <strong>
-                {stats.metricsAvailable ? (
+                {connected && stats.metricsAvailable ? (
                   formatBytes(stats.bytesIn)
                 ) : (
-                  <span className="metric-placeholder">{t.noData}</span>
+                  <span className="metric-placeholder">{connected ? t.noData : '—'}</span>
                 )}
               </strong>
               <small>
@@ -230,10 +233,10 @@ export function ConnectionOverview({
                 </span>
               </div>
               <strong>
-                {stats.metricsAvailable ? (
+                {connected && stats.metricsAvailable ? (
                   formatBytes(stats.bytesOut)
                 ) : (
-                  <span className="metric-placeholder">{t.noData}</span>
+                  <span className="metric-placeholder">{connected ? t.noData : '—'}</span>
                 )}
               </strong>
               <small>

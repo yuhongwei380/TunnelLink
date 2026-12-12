@@ -1,8 +1,8 @@
-import { ProfileManager } from './components/ProfileManager';
+import { EmptyProfiles, ProfileManager } from './components/ProfileManager';
 import type { ProfileList } from './types';
 import { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { ChevronRight, Info, LayoutDashboard, Terminal, X } from 'lucide-react';
+import { ChevronRight, Globe, Info, LayoutDashboard, Terminal, X } from 'lucide-react';
 import { AboutDialog, AGREEMENT_REVISION } from './components/AboutDialog';
 import { AppLogo } from './components/AppLogo';
 import { AuthDialog } from './components/AuthDialog';
@@ -60,7 +60,7 @@ export default function App() {
     id = '',
     name = '',
   ) => {
-    if (!window.vpn || profileBusy) return;
+    if (!window.vpn || profileBusy) return false;
     setProfileBusy(true);
     try {
       const result =
@@ -72,8 +72,11 @@ export default function App() {
               ? await window.vpn.renameProfile(id, name)
               : await window.vpn.deleteProfile(id);
       setProfiles(result);
+      return true;
     } catch (error) {
+      if (action === 'rename' || action === 'delete') throw error;
       setToast(String(error));
+      return false;
     } finally {
       setProfileBusy(false);
     }
@@ -243,21 +246,8 @@ export default function App() {
           aria-label={locale === 'zh' ? 'Switch to English' : '切换为中文'}
           title={locale === 'zh' ? 'Switch to English' : '切换为中文'}
         >
-          <span className="language-glyph" aria-hidden="true">
-            <span className="glyph-chars">
-              <span className="glyph-wen">文</span>
-              <span className="glyph-a">A</span>
-            </span>
-            <svg className="glyph-swap" width="20" height="7" viewBox="0 0 20 7" fill="none">
-              <path
-                d="M2 3.5h16M4.8 0.9 2 3.5l2.8 2.6M15.2 0.9 18 3.5l-2.8 2.6"
-                stroke="currentColor"
-                strokeWidth="1.3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </span>
+          <Globe size={16} aria-hidden="true" />
+          {locale === 'zh' ? 'EN' : '中文'}
         </button>
       </header>
 
@@ -298,30 +288,42 @@ export default function App() {
 
         <div className="workspace">
           <main className="main-scroll" id="main-content">
-            <ProfileManager
-              data={profiles}
-              locale={locale}
-              locked={status !== 'DISCONNECTED' || busy || authOpen || uninstallBusy}
-              pending={profileBusy}
-              onAction={profileAction}
-            />
-            <ConnectionOverview
-              connectedUsername={connectedUsername}
-              status={status}
-              stats={stats}
-              statusError={statusError}
-              busy={busy || profileBusy}
-              disabled={!selectedProfile || Boolean(selectedProfile.error)}
-              profile={selectedProfile}
-              action={action}
-              t={selectedProfile ? { ...t, connect: locale === 'zh' ? '连接' : 'Connect' } : t}
-              onToggle={handleToggle}
-              onSwitchUser={() => {
-                if (installRequired) setInstallPromptOpen(true);
-                else if (agreementRequired) setAboutOpen(true);
-                else switchUser();
-              }}
-            />
+            {profiles && !profiles.profiles.length && status === 'DISCONNECTED' ? (
+              <EmptyProfiles
+                canImport={profiles.capabilities.profileImport.enabled}
+                locale={locale}
+                pending={profileBusy}
+                onAction={profileAction}
+              />
+            ) : (
+              <>
+                <ProfileManager
+                  data={profiles}
+                  locale={locale}
+                  locked={status !== 'DISCONNECTED' || busy || authOpen || uninstallBusy}
+                  pending={profileBusy}
+                  onAction={profileAction}
+                />
+
+                <ConnectionOverview
+                  connectedUsername={connectedUsername}
+                  status={status}
+                  stats={stats}
+                  statusError={statusError}
+                  busy={busy || profileBusy}
+                  disabled={!selectedProfile || Boolean(selectedProfile.error)}
+                  profile={selectedProfile}
+                  action={action}
+                  t={selectedProfile ? { ...t, connect: locale === 'zh' ? '连接' : 'Connect' } : t}
+                  onToggle={handleToggle}
+                  onSwitchUser={() => {
+                    if (installRequired) setInstallPromptOpen(true);
+                    else if (agreementRequired) setAboutOpen(true);
+                    else switchUser();
+                  }}
+                />
+              </>
+            )}
           </main>
           {!isDesktop && (
             <div className="preview-notice">
