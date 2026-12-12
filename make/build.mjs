@@ -12,6 +12,7 @@ import {
   collectArtifacts,
   detectPlatform,
   loadUpstream,
+  editions,
   parseOptions,
   prepareLocalSource,
   prepareSource,
@@ -25,7 +26,7 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const help = `Usage: node build.mjs [options]
 
   --platform windows|macos|auto  Build platform (default: detect current OS)
-  --edition employee|demo|developer|all  Build from custom-config/profiles
+  --edition demo|developer|all  Build from custom-config/profiles
   --update-rules               Refresh bundled China rules before building
   --offline-rules              Use the bundled snapshot (default)
   --profile PATH               Private profile (default: custom-config/client.ovpn)
@@ -79,7 +80,7 @@ export async function runBuild(
         args[i - 1] !== '--edition' &&
         v !== '--update-rules',
     );
-    for (const edition of ['employee', 'demo', 'developer'])
+    for (const edition of editions)
       await runBuild([...common, '--edition', edition], {
         root,
         prepareEnvironment,

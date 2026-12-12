@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isIP } from 'node:net';
-import { readProfile } from './build.mjs';
+import { editions, readProfile } from './build.mjs';
 
 async function policy(dir, mode) {
   let data;
@@ -55,6 +55,7 @@ async function policy(dir, mode) {
 }
 
 export async function readEdition(root, edition) {
+  if (!editions.includes(edition)) throw Error('Unknown --edition');
   const base = path.join(root, 'custom-config/profiles');
   const enterprise = path.join(base, 'enterprise');
   const demo = path.join(base, 'demo');

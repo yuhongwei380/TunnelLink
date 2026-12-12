@@ -6,7 +6,7 @@ Windows 安装包在 Windows 本机构建；macOS 应用与 DMG 在 Mac 上构�
 
 ## 企业打包方式
 
-- **本地打包**。按[本地打包预配](routing.md#本地打包预配)准备 OVPN 和可选策略，设置[加密主密钥](#内置配置加密)，在源码根目录运行 `node build.mjs --edition employee` 或 `node build.mjs --edition developer`。本地构建不读取 GitHub Secrets。
+- **本地打包**。按[本地打包预配](routing.md#本地打包预配)准备 OVPN 和可选策略，设置[加密主密钥](#内置配置加密)，在源码根目录运行 `node build.mjs --edition demo` 或 `node build.mjs --edition developer`。本地构建不读取 GitHub Secrets。
 - **私有仓库已有完整源码**。直接使用[手动发版工作流](#github-actions-手动发版)，在私有仓库配置对应版本的 Secrets。
 - **公开源码与企业打包分仓**。按以下步骤配置私有仓库。公开仓库保留无内置配置版，企业主密钥、配置与安装包只在私有环境处理。
 
@@ -29,7 +29,7 @@ Windows 安装包在 Windows 本机构建；macOS 应用与 DMG 在 Mac 上构�
 
 3. 将工作流合入私有仓库默认分支。根据下方[版本表](#github-actions-手动发版)在私有仓库添加 Secrets，限制工作流修改和执行权限。构建脚本能读取敏感输入，更新源码前请重新审核提交并修改 `ref`。
 4. 在私有仓库进入 **Actions → 手动发版 → Run workflow**。例如要构建研发版，选择 `developer` 和 `windows`、`macos` 或 `both`。私有仓库无需勾选 `public_profiles`。界面中的分支选择决定使用哪份企业工作流，公开源码版本由上面的 `ref` 决定。
-5. 在这次运行的 **Artifacts** 下载产物，解压后核对安装包与同目录 `build-info.json` 中的 `artifacts[].sha256`。Windows 可用 `Get-FileHash -Algorithm SHA256 -LiteralPath "安装包路径"`，macOS 可用 `shasum -a 256 "安装包路径"`。选择 `all` 时按子目录区分三个同名安装包。
+5. 在这次运行的 **Artifacts** 下载产物，解压后核对安装包与同目录 `build-info.json` 中的 `artifacts[].sha256`。Windows 可用 `Get-FileHash -Algorithm SHA256 -LiteralPath "安装包路径"`，macOS 可用 `shasum -a 256 "安装包路径"`。选择 `all` 时按子目录区分两个同名安装包。
 
 **调试文件留存**。当前工作流仅上传安装包和校验清单，不上传 `builtin.enc` 或 `builtin.keys`。如果需要用管理员工具排查某次发版，企业工作流需在打包成功后、构建机释放前，将当次的 `.cache/work/<平台>/<版本>/source/resources/settings/builtin.enc` 单独归档到受限存储，并记录源码 SHA、平台、版本、主密钥版本和运行编号。不要归档 `builtin.keys` 或整个工作目录。重新构建会生成新密文，预检文件不能代替最终构建的密文。详见[管理员离线排查](#内置配置加密)。
 
@@ -42,10 +42,9 @@ Windows 安装包在 Windows 本机构建；macOS 应用与 DMG 在 Mac 上构�
 | 发版版本              | 内容                      | 必需的 Actions Secrets                                  |
 | --------------------- | ------------------------- | ------------------------------------------------------- |
 | `import-only`（默认） | 无内置配置                | 无                                                      |
-| `employee`            | 普通员工版                | `CONFIG_ENCRYPTION_KEY`、`ENTERPRISE_OVPN`              |
 | `demo`                | Demo 客户版               | `CONFIG_ENCRYPTION_KEY`、`DEMO_OVPN`                    |
 | `developer`           | 研发人员版                | `CONFIG_ENCRYPTION_KEY`、`ENTERPRISE_OVPN`、`DEMO_OVPN` |
-| `all`                 | 员工、Demo 和研发三个版本 | `CONFIG_ENCRYPTION_KEY`、`ENTERPRISE_OVPN`、`DEMO_OVPN` |
+| `all`                 | Demo 和研发两个版本 | `CONFIG_ENCRYPTION_KEY`、`ENTERPRISE_OVPN`、`DEMO_OVPN` |
 
 在执行工作流的仓库中打开 **Settings → Secrets and variables → Actions → New repository secret**，按版本分别添加以下内容。无需将原文提交到 Git。
 
@@ -63,25 +62,25 @@ Windows 安装包在 Windows 本机构建；macOS 应用与 DMG 在 Mac 上构�
 
 ## 内置配置加密
 
-普通员工、Demo、研发和自定义内置版均需要环境变量 `CONFIG_ENCRYPTION_KEY`，包括使用 `--prepare-only` 的预检。密钥为 32 个随机字节，用 64 个十六进制字符表示。缺失或格式错误时构建失败。无内置配置版不需要密钥，也不会生成密文或嵌入派生密钥。用户通过客户端导入的 OVPN 继续使用原有本地存储格式。
+Demo、研发和自定义内置版均需要环境变量 `CONFIG_ENCRYPTION_KEY`，包括使用 `--prepare-only` 的预检。密钥为 32 个随机字节，用 64 个十六进制字符表示。缺失或格式错误时构建失败。无内置配置版不需要密钥，也不会生成密文或嵌入派生密钥。用户通过客户端导入的 OVPN 继续使用原有本地存储格式。
 
-在受信任的构建机上操作。以下示例仅用于一次性测试，生成的主密钥只在当前终端会话中设置。正式构建请从密钥管理器注入并妥善备份主密钥。不要将密钥写入命令参数、日志、项目文件或 Git。GitHub Actions 使用同名 Secret，仅内置版需要设置。单独执行 `keygen` 会向标准输出打印密钥，不要在 CI 中执行。
+在受信任的构建机上操作。以下研发版示例需先准备两份内容不同的企业和 Demo 配置，仅用于一次性测试，生成的主密钥只在当前终端会话中设置。正式构建请从密钥管理器注入并妥善备份主密钥。不要将密钥写入命令参数、日志、项目文件或 Git。GitHub Actions 使用同名 Secret，仅内置版需要设置。单独执行 `keygen` 会向标准输出打印密钥，不要在 CI 中执行。
 
 ```powershell
 # Windows PowerShell
 $env:CONFIG_ENCRYPTION_KEY = node make/config-crypto.mjs keygen
-node build.mjs --edition employee --prepare-only
-node make/config-crypto.mjs verify .cache/work/windows/employee/source/resources/settings/builtin.enc
-node build.mjs --edition employee
+node build.mjs --edition developer --prepare-only
+node make/config-crypto.mjs verify .cache/work/windows/developer/source/resources/settings/builtin.enc
+node build.mjs --edition developer
 Remove-Item Env:CONFIG_ENCRYPTION_KEY
 ```
 
 ```sh
 # macOS
 export CONFIG_ENCRYPTION_KEY="$(node make/config-crypto.mjs keygen)"
-node build.mjs --edition employee --prepare-only
-node make/config-crypto.mjs verify .cache/work/macos/employee/source/resources/settings/builtin.enc
-node build.mjs --edition employee
+node build.mjs --edition developer --prepare-only
+node make/config-crypto.mjs verify .cache/work/macos/developer/source/resources/settings/builtin.enc
+node build.mjs --edition developer
 unset CONFIG_ENCRYPTION_KEY
 ```
 
@@ -97,7 +96,7 @@ node make/config-crypto.mjs decrypt /private/builtin.enc /private/debug.json
 
 ## 本地打包预配
 
-需要预设企业域名、网段或 DNS 时，请按[本地打包预配](routing.md#本地打包预配)准备 `custom-config/profiles/` 下的文件，再执行带 `--edition` 的命令。可先用 `node build.mjs --edition employee --prepare-only` 检查员工版的策略。下文不带 `--edition` 的单配置命令不读取这些策略。
+需要预设企业域名、网段或 DNS 时，请按[本地打包预配](routing.md#本地打包预配)准备 `custom-config/profiles/` 下的文件，再执行带 `--edition` 的命令。可先用 `node build.mjs --edition developer --prepare-only` 检查研发版的策略。下文不带 `--edition` 的单配置命令不读取这些策略。
 
 ## 统一入口
 

@@ -68,12 +68,12 @@ test('editions isolate profiles and private rules with isolated staging director
   assert.doesNotMatch(JSON.stringify(demo), /private\.corp|enterprise\.test/);
   assert.deepEqual(demo.domains, []);
   assert.equal(demo.features.profileImport.enabled, false);
-  const employee = await run('employee');
-  assert.deepEqual(employee.domains, ['cn']);
-  assert.equal(employee.routing.demo, undefined);
-  assert.equal(employee.routing.editable, false);
-  assert.equal(employee.features.profileImport.enabled, false);
-  assert.match(JSON.stringify(employee.routing), /private\.corp/);
+  assert.equal(demo.routing.editable, false);
+  assert.equal(demo.routing.demo, undefined);
+  assert.deepEqual(dev.domains, ['cn']);
+  assert.equal(dev.routing.editable, true);
+  assert.match(JSON.stringify(dev.routing), /private\.corp/);
+  assert.throws(() => parseOptions(['--edition', 'employee']), /Unknown --edition/);
   assert.throws(() => parseOptions(['--edition', 'demo', '--profile', 'company.ovpn']));
   assert.throws(() => parseOptions(['--edition', 'unknown']));
   for (const platform of ['windows', 'macos']) {
@@ -82,9 +82,13 @@ test('editions isolate profiles and private rules with isolated staging director
       localSource: true,
       encryptionKey,
     });
+    assert.deepEqual((await fs.readdir(path.join(root, '.cache/work', platform))).sort(), [
+      'demo',
+      'developer',
+    ]);
   }
   await write('custom-config/profiles/enterprise/routing-policy.json', '{"mode":"unrecognised"}');
-  await assert.rejects(run('employee'), /Invalid routing-policy/);
+  await assert.rejects(run('developer'), /Invalid routing-policy/);
 });
 test('routing database rejects corrupt or partial sources', () => {
   const sha = createHash('sha256').update('test').digest('hex');

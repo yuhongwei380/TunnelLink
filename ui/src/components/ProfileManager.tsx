@@ -101,28 +101,22 @@ export function ProfileManager({
   return (
     <section className="profile-panel" aria-label={cn ? '连接配置' : 'Connection profiles'}>
       <div className="profile-picker-row">
-        {data?.edition === 'employee' ? (
-          <strong className="profile-select-value">{selected?.displayName}</strong>
-        ) : (
-          <>
-            <span className="profile-picker-label">
-              {canSwitch
-                ? cn
-                  ? '切换连接'
-                  : 'Switch gateway'
-                : cn
-                  ? '连接配置'
-                  : 'Connection profile'}
-            </span>
-            <ProfileSelect
-              profiles={data?.profiles || []}
-              selectedId={data?.selectedProfileId || null}
-              locale={locale}
-              disabled={(locked && !canSwitch) || pending || !data}
-              onSelect={(id) => void onAction('select', id)}
-            />
-          </>
-        )}
+        <span className="profile-picker-label">
+          {canSwitch
+            ? cn
+              ? '切换连接'
+              : 'Switch gateway'
+            : cn
+              ? '连接配置'
+              : 'Connection profile'}
+        </span>
+        <ProfileSelect
+          profiles={data?.profiles || []}
+          selectedId={data?.selectedProfileId || null}
+          locale={locale}
+          disabled={(locked && !canSwitch) || pending || !data}
+          onSelect={(id) => void onAction('select', id)}
+        />
         <div className="profile-toolbar-actions">
           {selected && (
             <RoutingDialog
@@ -146,18 +140,16 @@ export function ProfileManager({
               {cn ? '导入' : 'Import'}
             </button>
           )}
-          {data?.edition !== 'employee' && (
-            <button
-              type="button"
-              className="profile-toolbar-button"
-              disabled={!data || pending}
-              onClick={() => setOpen(true)}
-              aria-haspopup="dialog"
-            >
-              <Settings2 size={16} aria-hidden="true" />
-              {cn ? '配置管理' : 'Manage profiles'}
-            </button>
-          )}
+          <button
+            type="button"
+            className="profile-toolbar-button"
+            disabled={!data || pending}
+            onClick={() => setOpen(true)}
+            aria-haspopup="dialog"
+          >
+            <Settings2 size={16} aria-hidden="true" />
+            {cn ? '配置管理' : 'Manage profiles'}
+          </button>
         </div>
       </div>
       {selected && (selected.description || selected.error) && (

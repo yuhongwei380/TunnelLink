@@ -178,12 +178,6 @@
   flex: 1;
   min-width: 160px;
 }
-.profile-select-value {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .profile-toolbar-actions {
   display: flex;
   flex: 0 0 auto;

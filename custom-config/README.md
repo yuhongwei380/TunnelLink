@@ -8,7 +8,7 @@
 
 ## 本地预置分流规则
 
-将企业连接配置保存为 `custom-config/profiles/enterprise/client.ovpn`，把规则写入同目录的 `routing-policy.json`。在仓库根目录执行 `node build.mjs --edition employee`。研发版使用 `--edition developer`，还需提供另一份 `custom-config/profiles/demo/client.ovpn`。本地打包直接读取这些文件，无需设置 GitHub Secrets。
+Demo 客户版只需将 Demo 配置保存为 `custom-config/profiles/demo/client.ovpn`，在仓库根目录执行 `node build.mjs --edition demo`。研发版还需将另一份不同的企业配置保存为 `custom-config/profiles/enterprise/client.ovpn`，可将企业分流规则写入企业配置同目录的 `routing-policy.json`，执行 `node build.mjs --edition developer`。本地打包直接读取这些文件，无需设置 GitHub Secrets。
 
 [本地打包预配](../docs/routing.md#本地打包预配)提供了可复制的 JSON、各版本的生效范围和离线检查步骤。修改策略后需要重新打包。内置配置和规则可从客户端提取，请勿提交私有文件或公开分发含私有配置的安装包。
 

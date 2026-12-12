@@ -20,6 +20,8 @@ export function detectPlatform(value = 'auto', host = process.platform) {
   return platform;
 }
 
+export const editions = ['demo', 'developer'];
+
 export function parseOptions(args) {
   const { values } = parseArgs({
     args,
@@ -45,10 +47,7 @@ export function parseOptions(args) {
   if (values.platform && !['windows', 'macos', 'auto'].includes(values.platform)) {
     throw new Error('--platform must be windows, macos, or auto.');
   }
-  if (
-    values.edition !== undefined &&
-    !['employee', 'demo', 'developer', 'all'].includes(values.edition)
-  )
+  if (values.edition !== undefined && ![...editions, 'all'].includes(values.edition))
     throw Error('Unknown --edition');
   if (
     values.edition &&
