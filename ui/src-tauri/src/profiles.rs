@@ -18,21 +18,31 @@ pub struct RoutingSettings {
     pub edition: String,
     pub editable: bool,
     pub policies: BTreeMap<String, Policy>,
-    pub demo: Option<String>,
 }
-pub static ROUTING: std::sync::LazyLock<RoutingSettings> = std::sync::LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../resources/settings/routing.json"))
-        .expect("Invalid routing settings")
-});
-pub fn builtin_content(id: &str) -> Option<&'static str> {
-    if !builtin_enabled() {
-        return None;
+pub fn routing_settings() -> Result<&'static RoutingSettings, &'static str> {
+    static SETTINGS: std::sync::LazyLock<Result<RoutingSettings, &'static str>> =
+        std::sync::LazyLock::new(|| {
+            #[cfg(tl_builtin)]
+            let raw = crate::config_crypto::decrypt("routing")?;
+            #[cfg(not(tl_builtin))]
+            let raw = include_str!("../../../resources/settings/routing.json");
+            serde_json::from_str(&raw).map_err(|_| "Invalid routing settings")
+        });
+    SETTINGS.as_ref().map_err(|err| *err)
+}
+pub fn is_builtin(id: &str) -> bool {
+    builtin_enabled()
+        && (id == "builtin"
+            || (id == "demo" && routing_settings().is_ok_and(|s| s.edition == "developer")))
+}
+pub fn builtin_content(id: &str) -> Result<String, String> {
+    #[cfg(tl_builtin)]
+    if is_builtin(id) {
+        return crate::config_crypto::decrypt(id).map_err(String::from);
     }
-    match id {
-        "builtin" => Some(BUILTIN),
-        "demo" => ROUTING.demo.as_deref(),
-        _ => None,
-    }
+    #[cfg(not(tl_builtin))]
+    let _ = id;
+    Err("Built-in profile is disabled".into())
 }
 pub fn features() -> Value {
     serde_json::from_str(FEATURES).expect("Validated compiled features")
@@ -276,6 +286,7 @@ fn display_name(value: &str) -> Result<String, String> {
 
 impl Store {
     pub fn new(root: PathBuf) -> Result<Self, String> {
+        routing_settings()?;
         private_directory(&root)?;
         let state = root.join("selection.json");
         let selected = if state.exists() {
@@ -319,26 +330,26 @@ impl Store {
         Ok(value)
     }
     fn policy_path(&self, id: &str) -> Result<PathBuf, String> {
-        if builtin_content(id).is_none() {
+        if !is_builtin(id) {
             self.path(id)?;
         }
         Ok(self.root.join(format!("routing-{id}.json")))
     }
     pub fn policy(&self, profile: &Profile) -> Result<Policy, String> {
-        let base = ROUTING
+        let base = routing_settings()?
             .policies
             .get(&profile.id)
             .cloned()
             .unwrap_or_default();
         let path = self.policy_path(&profile.id)?;
-        if ROUTING.edition == "demo" || !path.try_exists().map_err(|e| e.to_string())? {
+        if routing_settings()?.edition == "demo" || !path.try_exists().map_err(|e| e.to_string())? {
             base.validate()?;
             return Ok(base);
         }
         let value: Value =
             serde_json::from_str(&read_text(&path, 65536)?).map_err(|e| e.to_string())?;
         if value["revision"] != profile.revision
-            || value["edition"] != ROUTING.edition
+            || value["edition"] != routing_settings()?.edition
             || value["defaults"] != fingerprint(&serde_json::to_string(&base).unwrap())
         {
             base.validate()?;
@@ -349,11 +360,15 @@ impl Store {
         self.checked_policy(&profile.id, saved)
     }
     fn checked_policy(&self, id: &str, mut policy: Policy) -> Result<Policy, String> {
-        if ROUTING.edition == "demo" {
+        if routing_settings()?.edition == "demo" {
             return Err("This edition uses the original profile".into());
         }
-        let base = ROUTING.policies.get(id).cloned().unwrap_or_default();
-        if !ROUTING.editable {
+        let base = routing_settings()?
+            .policies
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
+        if !routing_settings()?.editable {
             let mut locked = base;
             locked.location = policy.location;
             if locked != policy {
@@ -382,9 +397,13 @@ impl Store {
             return Err("The selected profile has changed".into());
         }
         let policy = self.checked_policy(id, policy)?;
-        let base = ROUTING.policies.get(id).cloned().unwrap_or_default();
+        let base = routing_settings()?
+            .policies
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
         let defaults = fingerprint(&serde_json::to_string(&base).unwrap());
-        write_atomic(&self.policy_path(id)?,&serde_json::to_vec(&json!({"edition":ROUTING.edition,"revision":revision,"defaults":defaults,"policy":policy})).unwrap())?;
+        write_atomic(&self.policy_path(id)?,&serde_json::to_vec(&json!({"edition":routing_settings()?.edition,"revision":revision,"defaults":defaults,"policy":policy})).unwrap())?;
         Ok(policy)
     }
     pub fn snapshot(&self, id: &str) -> Result<Snapshot, String> {
@@ -408,18 +427,13 @@ impl Store {
                     .as_str()
                     .unwrap_or("")
                     .to_string(),
-                BUILTIN.to_string(),
+                builtin_content(id)?,
                 "builtin",
             )
         } else {
             if id == "demo" {
-                let content = builtin_content(id).ok_or("Demo profile is disabled")?;
-                (
-                    "Demo Gateway".into(),
-                    String::new(),
-                    content.into(),
-                    "builtin",
-                )
+                let content = builtin_content(id)?;
+                ("Demo Gateway".into(), String::new(), content, "builtin")
             } else {
                 let r = self.record(id)?;
                 (r.display_name, String::new(), r.content, "imported")
@@ -444,7 +458,7 @@ impl Store {
         let mut ids = Vec::new();
         if builtin_enabled() {
             ids.push("builtin".to_string());
-            if builtin_content("demo").is_some() {
+            if is_builtin("demo") {
                 ids.push("demo".into());
             }
         }
@@ -467,7 +481,7 @@ impl Store {
                 Ok(s) => s.profile.for_display(BUILTIN_LOG_PRIVACY),
                 Err(error) => Profile {
                     id: id.clone(),
-                    source: if builtin_content(id).is_some() {
+                    source: if is_builtin(id) {
                         "builtin"
                     } else {
                         "imported"
@@ -494,7 +508,8 @@ impl Store {
                 },
             })
             .collect();
-        json!({ "profiles": profiles, "selectedProfileId": self.selected, "capabilities": features(),"edition":ROUTING.edition,"routingEditable":ROUTING.editable })
+        let routing = routing_settings().expect("Validated at profile store initialization");
+        json!({ "profiles": profiles, "selectedProfileId": self.selected, "capabilities": features(),"edition":routing.edition,"routingEditable":routing.editable })
     }
     pub fn select(&mut self, id: Option<&str>) -> Result<(), String> {
         if let Some(id) = id {
@@ -855,7 +870,7 @@ mod tests {
         let dir = private_tempdir("edition-test-").unwrap();
         let store = Store::new(dir.path().join("profiles")).unwrap();
         let list = store.list();
-        let edition = ROUTING.edition.as_str();
+        let edition = routing_settings().unwrap().edition.as_str();
         if edition == "custom" {
             return;
         }
@@ -873,7 +888,7 @@ mod tests {
             let profile = snapshot.profile;
             assert_eq!(profile.source, "builtin");
             let mut p = store.policy(&profile).unwrap();
-            assert_eq!(p, ROUTING.policies[id]);
+            assert_eq!(p, routing_settings().unwrap().policies[id]);
             if edition == "demo" {
                 assert_eq!(p.mode, crate::routing::Mode::Original)
             }

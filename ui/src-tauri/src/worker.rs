@@ -212,29 +212,32 @@ fn supervise(directory: &Path, log: &File) -> Result<i32, String> {
         return Err("Invalid connection request".into());
     }
     let engine = engine_path()?;
-    let builtin = crate::profiles::builtin_content(&request.profile_id);
-    if builtin.is_none() && !crate::profiles::import_enabled() {
-        return Err("Imported profiles are disabled".into());
-    }
-    if builtin.is_none() && uuid::Uuid::parse_str(&request.profile_id).is_err() {
-        return Err("Built-in profile is disabled".into());
-    }
-    let mut content = String::new();
-    session_file(directory, "profile.ovpn", false)
-        .map_err(|e| e.to_string())?
-        .take(crate::profile_import::MAX_PROFILE as u64 + 1)
-        .read_to_string(&mut content)
-        .map_err(|e| e.to_string())?;
-    let parsed = crate::profile_import::parse(&content, &Default::default(), false)?;
-    if crate::profiles::fingerprint(&content) != request.profile_hash {
-        return Err("Profile changed during connection".into());
-    }
-    if let Some(content) = builtin {
-        let builtin = crate::profile_import::parse(content, &Default::default(), false)?;
-        if parsed.content != builtin.content {
+    let parsed = if crate::profiles::is_builtin(&request.profile_id) {
+        // Read directly from the authenticated bundle, never from a session file.
+        let content = crate::profiles::builtin_content(&request.profile_id)?;
+        let parsed = crate::profile_import::parse(&content, &Default::default(), false)?;
+        if crate::profiles::fingerprint(&parsed.content) != request.profile_hash {
             return Err("Built-in profile mismatch".into());
         }
-    }
+        parsed
+    } else {
+        if !crate::profiles::import_enabled() {
+            return Err("Imported profiles are disabled".into());
+        }
+        if uuid::Uuid::parse_str(&request.profile_id).is_err() {
+            return Err("Built-in profile is disabled".into());
+        }
+        let mut content = String::new();
+        session_file(directory, "profile.ovpn", false)
+            .map_err(|e| e.to_string())?
+            .take(crate::profile_import::MAX_PROFILE as u64 + 1)
+            .read_to_string(&mut content)
+            .map_err(|e| e.to_string())?;
+        if crate::profiles::fingerprint(&content) != request.profile_hash {
+            return Err("Profile changed during connection".into());
+        }
+        crate::profile_import::parse(&content, &Default::default(), false)?
+    };
     if parsed.requires_auth && (request.username.is_empty() || request.password.is_empty()) {
         return Err("Username and password are required".into());
     }
@@ -253,8 +256,9 @@ fn supervise(directory: &Path, log: &File) -> Result<i32, String> {
     let session = uuid::Uuid::parse_str(&request.dns_session).map_err(|e| e.to_string())?;
     cmd.env("TUNNEL_LINK_DNS_V1", session.to_string());
     let mut policy = request.policy;
-    if !crate::profiles::ROUTING.editable {
-        let mut managed = crate::profiles::ROUTING
+    let settings = crate::profiles::routing_settings()?;
+    if !settings.editable {
+        let mut managed = settings
             .policies
             .get(&request.profile_id)
             .cloned()

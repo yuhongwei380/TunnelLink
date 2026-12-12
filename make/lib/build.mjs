@@ -6,6 +6,8 @@ import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { buildEnvironment } from './paths.mjs';
 
+import { sealProfiles } from './config-crypto.mjs';
+
 const profileTarget = 'resources/settings/client.ovpn';
 
 export function detectPlatform(value = 'auto', host = process.platform) {
@@ -449,6 +451,7 @@ export async function prepareLocalSource({
   logPrivacy,
   routing,
   features,
+  encryptionKey,
 }) {
   const sourceDir = path.join(root, '.cache/work', platform, routing?.edition ?? '', 'source');
   const relativeSource = path.relative(root, sourceDir);
@@ -457,6 +460,15 @@ export async function prepareLocalSource({
   }
   const stagingDir = path.join(root, '.cache/staging', `source-${randomUUID()}`);
   await fs.mkdir(path.dirname(sourceDir), { recursive: true, mode: 0o700 });
+  const hasBuiltin = features?.builtinProfile.enabled ?? profile.contents.length > 0;
+  const settingsDir = path.join('resources', 'settings');
+  const defaultRouting = { edition: 'custom', editable: true, policies: {} };
+  let settings = routing;
+  if (hasBuiltin && !settings) {
+    const file = path.join(root, settingsDir, 'routing.json');
+    settings = (await exists(file)) ? JSON.parse(await fs.readFile(file, 'utf8')) : defaultRouting;
+  }
+  const sealed = hasBuiltin ? sealProfiles(encryptionKey, profile.contents, settings) : null;
   const excludedRoots = new Set([
     '.git',
     '.cache',
@@ -474,33 +486,39 @@ export async function prepareLocalSource({
         recursive: true,
         filter: (entry) => {
           const relative = path.relative(root, entry);
-          return relative !== path.join('ui/src-tauri', 'gen');
+          return (
+            relative !== path.join('ui/src-tauri', 'gen') &&
+            !['routing.json', 'builtin.keys', 'builtin.enc'].some(
+              (file) => relative === path.join(settingsDir, file),
+            ) &&
+            !relative.toLowerCase().endsWith('.ovpn') &&
+            !path.basename(relative).startsWith('.env')
+          );
         },
       });
     }
     const stagedProfile = path.join(stagingDir, profileTarget);
-    if (!(await fs.lstat(stagedProfile)).isFile()) {
+    if (!(await fs.lstat(path.join(root, profileTarget))).isFile()) {
       throw new Error(`The local source is missing ${profileTarget}.`);
     }
-    await fs.writeFile(stagedProfile, profile.contents, { mode: 0o600 });
+    await fs.writeFile(stagedProfile, '', { mode: 0o600 });
+    const dir = path.join(stagingDir, settingsDir);
+    await fs.writeFile(path.join(dir, 'routing.json'), JSON.stringify(defaultRouting));
+    if (sealed) {
+      await fs.writeFile(path.join(dir, 'builtin.enc'), sealed.archive, { mode: 0o600 });
+      await fs.writeFile(path.join(dir, 'builtin.keys'), sealed.keys, { mode: 0o600 });
+    }
     if (features) {
       await fs.writeFile(
         path.join(stagingDir, 'resources/settings/client-features.json'),
         JSON.stringify(features, null, 2),
       );
     }
-    if (routing) {
+    if (routing?.edition === 'demo') {
       await fs.writeFile(
-        path.join(stagingDir, 'resources/settings/routing.json'),
-        JSON.stringify(routing),
-        { mode: 0o600 },
+        path.join(stagingDir, 'resources/routing/cn.json'),
+        JSON.stringify({ domain: [], full: [], regexp: [], networks: [] }),
       );
-      if (routing.edition === 'demo') {
-        await fs.writeFile(
-          path.join(stagingDir, 'resources/routing/cn.json'),
-          JSON.stringify({ domain: [], full: [], regexp: [], networks: [] }),
-        );
-      }
     }
     if (branding) {
       await fs.writeFile(path.join(stagingDir, 'resources/settings/app-branding.json'), branding);
@@ -521,11 +539,28 @@ export async function prepareLocalSource({
       }
     }
   } finally {
+    sealed?.keys.fill(0);
     await fs.rm(stagingDir, { recursive: true, force: true });
   }
   const destination = path.join(sourceDir, profileTarget);
   await fs.chmod(destination, 0o600);
-  return { root, sourceDir, platform, upstream, profileSha256: profile.sha256 };
+  const prepared = { root, sourceDir, platform, upstream, profileSha256: profile.sha256 };
+  if (sealed) {
+    prepared.verifyEmbedded = async (targetDir) => {
+      const executable =
+        platform === 'windows'
+          ? path.join(targetDir, 'x86_64-pc-windows-msvc/release/TunnelLink.exe')
+          : path.join(targetDir, 'release/TunnelLink');
+      const binary = await fs.readFile(executable);
+      if (!binary.includes(sealed.archive))
+        throw Error('Expected encrypted configuration missing from compiled client.');
+      const { demo, ...policy } = settings;
+      const privateData = [profile.contents, demo, JSON.stringify(policy), encryptionKey];
+      if (privateData.some((data) => data && binary.includes(data)))
+        throw Error('Plaintext built-in configuration detected in compiled client.');
+    };
+  }
+  return prepared;
 }
 
 async function syncLocalSource(source, destination, relative = '') {
@@ -613,6 +648,7 @@ export async function buildPackage(prepared, options) {
   });
   const invocation = packageInvocation(prepared, options);
   run(invocation.command, invocation.args, { cwd: prepared.sourceDir, env: invocation.env });
+  await prepared.verifyEmbedded?.(invocation.env.CARGO_TARGET_DIR);
 }
 
 export async function collectArtifacts({ root, prepared }) {

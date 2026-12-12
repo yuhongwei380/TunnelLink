@@ -4,25 +4,96 @@
 
 Windows 安装包在 Windows 本机构建；macOS 应用与 DMG 在 Mac 上构建，并分别验证 Apple Silicon 和 Intel 目标。当前发布目标为 Windows x64 和 macOS，不提供 Linux 安装包。
 
+## 企业打包方式
+
+- **本地打包**。按[本地打包预配](routing.md#本地打包预配)准备 OVPN 和可选策略，设置[加密主密钥](#内置配置加密)，在源码根目录运行 `node build.mjs --edition employee` 或 `node build.mjs --edition developer`。本地构建不读取 GitHub Secrets。
+- **私有仓库已有完整源码**。直接使用[手动发版工作流](#github-actions-手动发版)，在私有仓库配置对应版本的 Secrets。
+- **公开源码与企业打包分仓**。按以下步骤配置私有仓库。公开仓库保留无内置配置版，企业主密钥、配置与安装包只在私有环境处理。
+
+### 双仓打包
+
+当前仓库的 [manual-release.yml](../.github/workflows/manual-release.yml) 默认检出工作流所在仓库。以下是私有仓库 `TunnelLink-Enterprise` 的接入示例，需要在该仓库单独配置。
+
+1. 在公开仓库选择已审核且包含加密模块的提交。确认该提交包含 `make/config-crypto.mjs`、`make/lib/config-crypto.mjs` 和 `ui/src-tauri/src/config_crypto.rs`。记录完整的 40 位提交 SHA。
+2. 把同一提交的工作流复制到私有仓库的 `.github/workflows/manual-release.yml`。用下面的步骤替换原来的 `actions/checkout` 步骤，填入实际 SHA，保留其他步骤。这样公开源码会直接检出到工作目录根层，后续命令仍在源码根目录运行。此例不会读取私有仓库中的其他文件。
+
+```yaml
+- name: 检出已审核的 Tunnel Link 源码
+  uses: actions/checkout@v6
+  with:
+    repository: yuhongwei380/TunnelLink
+    ref: '替换为已审核的完整提交SHA'
+    persist-credentials: false
+    fetch-tags: false
+```
+
+3. 将工作流合入私有仓库默认分支。根据下方[版本表](#github-actions-手动发版)在私有仓库添加 Secrets，限制工作流修改和执行权限。构建脚本能读取敏感输入，更新源码前请重新审核提交并修改 `ref`。
+4. 在私有仓库进入 **Actions → 手动发版 → Run workflow**。例如要构建研发版，选择 `developer` 和 `windows`、`macos` 或 `both`。私有仓库无需勾选 `public_profiles`。界面中的分支选择决定使用哪份企业工作流，公开源码版本由上面的 `ref` 决定。
+5. 在这次运行的 **Artifacts** 下载产物，解压后核对安装包与同目录 `build-info.json` 中的 `artifacts[].sha256`。Windows 可用 `Get-FileHash -Algorithm SHA256 -LiteralPath "安装包路径"`，macOS 可用 `shasum -a 256 "安装包路径"`。选择 `all` 时按子目录区分三个同名安装包。
+
+**调试文件留存**。当前工作流仅上传安装包和校验清单，不上传 `builtin.enc` 或 `builtin.keys`。如果需要用管理员工具排查某次发版，企业工作流需在打包成功后、构建机释放前，将当次的 `.cache/work/<平台>/<版本>/source/resources/settings/builtin.enc` 单独归档到受限存储，并记录源码 SHA、平台、版本、主密钥版本和运行编号。不要归档 `builtin.keys` 或整个工作目录。重新构建会生成新密文，预检文件不能代替最终构建的密文。详见[管理员离线排查](#内置配置加密)。
+
 ## GitHub Actions 手动发版
 
 将 [manual-release.yml](../.github/workflows/manual-release.yml) 和对应源码合入默认分支后，在 **Actions → 手动发版 → Run workflow** 选择分支、平台和发版版本。平台可选 `windows`（默认）、`macos` 或 `both`（同时构建两个平台）。Windows 包面向 Windows 10/11 x64，使用 GitHub 托管的 `windows-2022` 构建机。macOS 包使用 `macos-26` 构建机，架构为 Apple Silicon（arm64）。
 
 默认选择 `import-only`，无需配置 Secrets，用户安装后自行导入 `.ovpn`。工作流仅手动触发，不检查或创建 Tag 和 GitHub Release，版本号沿用所选分支的项目版本。
 
-| 发版版本              | 内容                      | 必需的 Actions Secrets         |
-| --------------------- | ------------------------- | ------------------------------ |
-| `import-only`（默认） | 无内置配置                | 无                             |
-| `employee`            | 普通员工版                | `ENTERPRISE_OVPN`              |
-| `demo`                | Demo 客户版               | `DEMO_OVPN`                    |
-| `developer`           | 研发人员版                | `ENTERPRISE_OVPN`、`DEMO_OVPN` |
-| `all`                 | 员工、Demo 和研发三个版本 | `ENTERPRISE_OVPN`、`DEMO_OVPN` |
+| 发版版本              | 内容                      | 必需的 Actions Secrets                                  |
+| --------------------- | ------------------------- | ------------------------------------------------------- |
+| `import-only`（默认） | 无内置配置                | 无                                                      |
+| `employee`            | 普通员工版                | `CONFIG_ENCRYPTION_KEY`、`ENTERPRISE_OVPN`              |
+| `demo`                | Demo 客户版               | `CONFIG_ENCRYPTION_KEY`、`DEMO_OVPN`                    |
+| `developer`           | 研发人员版                | `CONFIG_ENCRYPTION_KEY`、`ENTERPRISE_OVPN`、`DEMO_OVPN` |
+| `all`                 | 员工、Demo 和研发三个版本 | `CONFIG_ENCRYPTION_KEY`、`ENTERPRISE_OVPN`、`DEMO_OVPN` |
 
-仅内置版需要在 **Settings → Secrets and variables → Actions** 配置完整的多行 OVPN 原文，证书应内嵌，企业和 Demo 配置应不同。可选的 `ENTERPRISE_ROUTING_JSON` 和 `DEMO_ROUTING_JSON` 接受[分流策略](routing.md)的 JSON 原文。独立 Demo 版遵循原始配置，Demo 策略仅用于研发版。
+在执行工作流的仓库中打开 **Settings → Secrets and variables → Actions → New repository secret**，按版本分别添加以下内容。无需将原文提交到 Git。
 
-**内置配置可从安装包提取。** 公开仓库仅在勾选 `public_profiles` 后允许构建内置版。只在所选配置和策略均可公开下载时勾选。含私有配置的构建应使用访问受限的私有仓库。
+| Secret                    | 内容                                                                                                                                      |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `CONFIG_ENCRYPTION_KEY`   | 在可信本机运行 `node make/config-crypto.mjs keygen` 生成的 64 位十六进制字符串，备份到企业密钥管理器。详见[内置配置加密](#内置配置加密)。 |
+| `ENTERPRISE_OVPN`         | 企业 `client.ovpn` 多行原文，证书等材料内嵌。                                                                                             |
+| `DEMO_OVPN`               | Demo `client.ovpn` 多行原文，研发版要求与企业配置不同。                                                                                   |
+| `ENTERPRISE_ROUTING_JSON` | 可选，企业 [routing-policy.json](routing.md#本地打包预配) 的 JSON 原文。                                                                  |
+| `DEMO_ROUTING_JSON`       | 可选，仅研发版的 Demo 配置读取。独立 Demo 版始终使用原始连接设置。                                                                        |
+
+**内置配置经过加密，但持有程序的人仍可能逆向恢复原文。** 公开仓库仅在勾选 `public_profiles` 后允许构建内置版。只在所选配置和策略均可公开下载时勾选。含私有配置的构建应使用访问受限的私有仓库。
 
 成功后在本次运行的 **Artifacts** 下载各平台的安装包和包含 SHA-256 的 `build-info.json`，保留 7 天。
+
+## 内置配置加密
+
+普通员工、Demo、研发和自定义内置版均需要环境变量 `CONFIG_ENCRYPTION_KEY`，包括使用 `--prepare-only` 的预检。密钥为 32 个随机字节，用 64 个十六进制字符表示。缺失或格式错误时构建失败。无内置配置版不需要密钥，也不会生成密文或嵌入派生密钥。用户通过客户端导入的 OVPN 继续使用原有本地存储格式。
+
+在受信任的构建机上操作。以下示例仅用于一次性测试，生成的主密钥只在当前终端会话中设置。正式构建请从密钥管理器注入并妥善备份主密钥。不要将密钥写入命令参数、日志、项目文件或 Git。GitHub Actions 使用同名 Secret，仅内置版需要设置。单独执行 `keygen` 会向标准输出打印密钥，不要在 CI 中执行。
+
+```powershell
+# Windows PowerShell
+$env:CONFIG_ENCRYPTION_KEY = node make/config-crypto.mjs keygen
+node build.mjs --edition employee --prepare-only
+node make/config-crypto.mjs verify .cache/work/windows/employee/source/resources/settings/builtin.enc
+node build.mjs --edition employee
+Remove-Item Env:CONFIG_ENCRYPTION_KEY
+```
+
+```sh
+# macOS
+export CONFIG_ENCRYPTION_KEY="$(node make/config-crypto.mjs keygen)"
+node build.mjs --edition employee --prepare-only
+node make/config-crypto.mjs verify .cache/work/macos/employee/source/resources/settings/builtin.enc
+node build.mjs --edition employee
+unset CONFIG_ENCRYPTION_KEY
+```
+
+每次构建生成新盐，并通过 HKDF-SHA256 为主配置、预置策略和可选 Demo 配置分别派生密钥。使用 AES-256-GCM 独立加密，每段使用随机 12 字节 nonce，并认证格式版本、分段名称、数量和盐。Rust 在读取配置时解密并校验，失败时拒绝加载。统一打包还检查编译后的主程序包含本次密文，且不含完整原始配置、序列化策略或主密钥文本。
+
+**管理员离线排查**。保留与目标构建对应的 `builtin.enc`，下次构建会覆盖它。自定义非发行版的路径为 `.cache/work/<平台>/source/resources/settings/builtin.enc`。在已设置原主密钥的环境下，`verify` 只报告通过校验的分段名。确需原文时，在访问受限的目录运行以下命令，将输入、输出路径替换为实际路径。输出是含敏感信息的明文 JSON，不会覆盖已有文件。不要提交、上传或转发该文件。
+
+```sh
+node make/config-crypto.mjs decrypt /private/builtin.enc /private/debug.json
+```
+
+**保护范围**。主密钥不编译进客户端。为支持免激活自动连接，程序仍包含该构建的派生密钥。不要向未授权人员分发程序或构建缓存，尤其不要上传隔离目录中的 `builtin.keys`。此设计减少直接检索配置明文的风险，不能阻止本机调试、逆向或恶意替换整个程序。原始输入文件、运行时策略副本及原生引擎所需的临时配置仍需通过目录权限保护。加密不替代每人独立凭据和服务端授权。
 
 ## 本地打包预配
 
@@ -30,7 +101,7 @@ Windows 安装包在 Windows 本机构建；macOS 应用与 DMG 在 Mac 上构�
 
 ## 统一入口
 
-仓库根目录的 `node build.mjs` 是面向私有配置的统一构建入口。它自动识别当前操作系统，把当前工作树复制到隔离的 `.cache/work/<平台>/source`，在编译前替换缓存中的 `resources/settings/client.ovpn`，然后调用本页后面的 Windows 或 macOS 原生打包脚本。安装包与 `build-info.json`（记录源码版本、配置哈希和安装包哈希）只保存在 `build_dist/<平台>/` 下，重复构建直接覆盖同名安装包；校验通过后，构建缓存 `.cache/work/<平台>/source/.cache/packaging/` 中的安装包副本会被删除，磁盘上不会留下第二份安装包。
+仓库根目录的 `node build.mjs` 是面向私有配置的统一构建入口。它自动识别当前操作系统，把当前工作树复制到隔离的 `.cache/work/<平台>/source`，在编译前将内置配置加密到隔离目录的 `resources/settings/builtin.enc`，然后调用本页后面的 Windows 或 macOS 原生打包脚本。安装包与 `build-info.json`（记录源码版本、配置哈希和安装包哈希）只保存在 `build_dist/<平台>/` 下，重复构建直接覆盖同名安装包；校验通过后，构建缓存 `.cache/work/<平台>/source/.cache/packaging/` 中的安装包副本会被删除，磁盘上不会留下第二份安装包。
 
 所有命令均在仓库根目录执行。先将完整、内嵌证书的连接配置放入 `custom-config/client.ovpn`，按需修改 `custom-config/app-branding.json`，再执行：
 
@@ -42,7 +113,7 @@ node build.mjs
 
 `custom-config/app-branding.json` 存在时，会覆盖隔离源码中的 `resources/settings/app-branding.json`；不存在时使用仓库默认品牌配置。连接配置可通过 `node build.mjs --profile PATH` 指定其他文件。配置要求与 Git 忽略规则见[自定义构建配置](../custom-config/README.md)。
 
-发布本仓库的新打包逻辑后，直接从包含该提交的工作树执行统一入口即可；`.git`、`custom-config/`、旧私有目录、仓库根目录的 Node.js 依赖与旧安装包不会复制进去。隔离源码按内容增量同步，删除已移除的源码文件，同时保留其中的 `.cache/`、`node_modules/` 和 Tauri 生成目录链接；未变化的文件、连接配置和品牌覆盖保留修改时间，供编译器增量构建。
+发布本仓库的新打包逻辑后，直接从包含该提交的工作树执行统一入口即可；`.git`、`custom-config/`、旧私有目录、仓库根目录的 Node.js 依赖与旧安装包不会复制进去。隔离源码按内容增量同步，删除已移除的源码文件，同时保留其中的 `.cache/`、`node_modules/` 和 Tauri 生成目录链接；未变化的源码和品牌覆盖保留修改时间，内置密文与派生密钥每次重新生成，供编译器增量构建。
 
 构建前自动检查 `.cache/work/<平台>/build.lock`：锁所属进程已经退出时，删除中断构建遗留的锁并继续，无需手动清理；仍在运行的构建会保留锁，防止同时修改同一份缓存。空白或损坏的锁会在超过 30 秒后自动清理，避免误删刚创建、尚未写完的锁。
 

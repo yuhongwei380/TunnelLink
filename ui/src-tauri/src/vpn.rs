@@ -323,9 +323,7 @@ impl Controller {
             }
             "rename" => store.rename(id, name)?,
             "delete" => {
-                if crate::profiles::builtin_content(id).is_some()
-                    || !crate::profiles::import_enabled()
-                {
+                if crate::profiles::is_builtin(id) || !crate::profiles::import_enabled() {
                     return Err("This profile cannot be deleted".into());
                 }
                 if !running {
@@ -579,6 +577,9 @@ impl Controller {
             "exit.json",
             "heartbeat",
         ] {
+            if name == "profile.ovpn" && crate::profiles::is_builtin(&options.profile_id) {
+                continue;
+            }
             let mut opts = OpenOptions::new();
             opts.write(true).create_new(true);
             #[cfg(unix)]

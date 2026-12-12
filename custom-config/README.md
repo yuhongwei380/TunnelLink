@@ -2,6 +2,10 @@
 
 本目录保存统一构建使用的本地连接配置与品牌覆盖。仓库默认配置位于 [`resources/settings/`](../resources/settings/)。所有命令在仓库根目录执行。
 
+使用私有仓库构建企业版时，参阅[企业打包方式](../docs/building.md#企业打包方式)，了解如何固定公开源码版本、配置 Secrets 和校验安装包。
+
+**内置版打包前**，请先按[内置配置加密](../docs/building.md#内置配置加密)设置 `CONFIG_ENCRYPTION_KEY`。纯导入版不需要密钥，客户端导入的文件不参与加密。
+
 ## 本地预置分流规则
 
 将企业连接配置保存为 `custom-config/profiles/enterprise/client.ovpn`，把规则写入同目录的 `routing-policy.json`。在仓库根目录执行 `node build.mjs --edition employee`。研发版使用 `--edition developer`，还需提供另一份 `custom-config/profiles/demo/client.ovpn`。本地打包直接读取这些文件，无需设置 GitHub Secrets。
@@ -48,4 +52,4 @@
 
 旧 `endpointAlias` 不再作为开关；旧值为 `null` 或缺少新开关时保持关闭，非空旧值会提示改用 `builtinProfile.enabled`。脱敏只处理客户端展示和日志记录，不改写实际连接配置；临时 `.ovpn` 和原始引擎日志仍包含连接所需的真实地址。密码继续独立脱敏。
 
-本目录的私有 VPN 配置及证书不要提交到 Git。启用内置配置时，配置会编译进客户端，不会被加密；源码缓存、安装包与导入副本都应作为私有文件保存。
+本目录的私有 VPN 配置及证书不要提交到 Git。启用内置配置时，配置会加密后编译进客户端，程序包含自动解密所需的派生密钥；源码缓存、安装包与导入副本都应作为私有文件保存。

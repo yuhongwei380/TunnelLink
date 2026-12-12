@@ -11,13 +11,16 @@ Tunnel Link 是面向 Windows 和 macOS 的虚拟专网加密隧道客户端，�
 
 ## 统一打包流程
 
+使用私有仓库构建企业版时，参阅[企业打包方式](docs/building.md#企业打包方式)，了解如何固定公开源码版本、配置 Secrets 和校验安装包。
+
 **要给员工或研发人员预置企业分流规则，请先看[本地打包预配](docs/routing.md#本地打包预配)。** 这类构建需要指定 `--edition`。单独运行 `node build.mjs` 不会读取 `custom-config/profiles/` 下的策略。
 
 如果只需内置一份连接配置，可按以下步骤构建。
 
 1. 安装 Node.js 22 或更新版本，并将完整、内嵌证书的配置保存为 `custom-config/client.ovpn`，配置要求见[自定义构建配置](custom-config/README.md)。
-2. 在 Windows x64 或 macOS（Apple Silicon / Intel）本机执行 `node build.mjs`。
-3. 入口会检查平台、增量同步当前源码和配置，优先复用已校验的本地引擎、依赖及编译缓存；缓存缺失或不匹配时才下载和编译。产物只保存到 `build_dist/<平台>/`（重复构建覆盖同名安装包，构建缓存中不留安装包副本）。
+2. 按[内置配置加密](docs/building.md#内置配置加密)设置 `CONFIG_ENCRYPTION_KEY`。纯导入版无需密钥，可直接运行 `node build.mjs --builtin-profile disabled --profile-import enabled`。
+3. 在 Windows x64 或 macOS（Apple Silicon / Intel）本机执行 `node build.mjs`。
+4. 入口会检查平台、增量同步当前源码和配置，优先复用已校验的本地引擎、依赖及编译缓存；缓存缺失或不匹配时才下载和编译。产物只保存到 `build_dist/<平台>/`（重复构建覆盖同名安装包，构建缓存中不留安装包副本）。
 
 只准备源码和配置、不安装依赖或编译时执行 `node build.mjs --prepare-only`。已有工具链希望完全手动管理时，加上 `--no-auto-install-deps`；强制或跳过引擎编译分别使用 `--force-engine` 和 `--skip-engine`。私有配置会编译进客户端，请不要把 `custom-config/client.ovpn` 或生成的 `build_dist/` 内容提交到 Git。
 

@@ -86,6 +86,8 @@ jobs:
           NODE
 
       - name: 编译并校验安装包
+        env:
+          CONFIG_ENCRYPTION_KEY: ${{ inputs.edition != 'import-only' && secrets.CONFIG_ENCRYPTION_KEY || '' }}
         run: |
           if [[ "$EDITION" == import-only ]]; then
             node build.mjs --platform "$PLATFORM" --builtin-profile disabled --profile-import enabled --offline-rules

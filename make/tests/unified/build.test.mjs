@@ -5,7 +5,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { openProfiles } from '../../lib/config-crypto.mjs';
+const encryptionKey = randomBytes(32).toString('hex');
+const decryptedProfile = async (file) =>
+  Buffer.from(
+    openProfiles(
+      encryptionKey,
+      await fs.readFile(path.join(path.dirname(file), 'builtin.enc'), 'utf8'),
+    ).builtin,
+  );
+
 import {
   assertBuildHost,
   buildPackage,
@@ -218,6 +228,7 @@ test('the merged installer snapshots the current working tree without copying pr
   await fs.mkdir(path.join(f.root, 'build_dist'));
   await fs.writeFile(path.join(f.root, 'build_dist/old-installer.exe'), 'old package');
   const prepared = await prepareLocalSource({
+    encryptionKey,
     root: f.root,
     platform: 'windows',
     upstream: { repository: 'local-working-tree', commit: 'working-tree' },
@@ -225,7 +236,7 @@ test('the merged installer snapshots the current working tree without copying pr
   });
   assert.notEqual(prepared.sourceDir, f.root);
   assert.deepEqual(
-    await fs.readFile(path.join(prepared.sourceDir, 'resources/settings/client.ovpn')),
+    await decryptedProfile(path.join(prepared.sourceDir, 'resources/settings/client.ovpn')),
     f.profile.contents,
   );
   await assert.rejects(fs.stat(path.join(prepared.sourceDir, 'private')));
@@ -252,7 +263,7 @@ test('local preparation uses validated VPN branding and falls back to the source
   await fs.copyFile(f.profileFile, path.join(f.root, 'custom-config/client.ovpn'));
   const customPath = path.join(f.root, 'custom-config/app-branding.json');
   await fs.writeFile(customPath, JSON.stringify(customBranding));
-  const options = { root: f.root, localSource: true };
+  const options = { root: f.root, localSource: true, encryptionKey };
   const target = path.join(
     f.root,
     '.cache/work/windows/source/resources/settings/app-branding.json',
@@ -285,6 +296,7 @@ test('local snapshots preserve compiler and dependency caches while updating and
   await fs.writeFile(path.join(f.root, 'obsolete.txt'), 'remove me');
   const options = {
     ...f,
+    encryptionKey,
     platform: 'windows',
     branding: Buffer.from('{"productName":"Private"}\n'),
   };
@@ -327,7 +339,7 @@ test('local snapshots preserve compiler and dependency caches while updating and
     ...options,
     profile: { contents: Buffer.from('client\nremote changed.invalid\n'), sha256: 'changed' },
   });
-  assert.equal(await fs.readFile(profile, 'utf8'), 'client\nremote changed.invalid\n');
+  assert.equal((await decryptedProfile(profile)).toString(), 'client\nremote changed.invalid\n');
 });
 
 test('builtin privacy switches are copied into isolated builds and fall back to defaults', async (t) => {
@@ -343,16 +355,13 @@ test('builtin privacy switches are copied into isolated builds and fall back to 
     f.root,
     '.cache/work/windows/source/resources/settings/log-privacy.json',
   );
-  const options = { root: f.root, localSource: true };
+  const options = { root: f.root, localSource: true, encryptionKey };
   for (const enabled of [true, false]) {
     const privacy = { _comment: '编译配置', builtinProfile: { _comment: '地址脱敏', enabled } };
     await fs.writeFile(customPath, JSON.stringify(privacy));
     await runBuild(['--platform', 'windows', '--prepare-only'], options);
     assert.deepEqual(JSON.parse(await fs.readFile(target, 'utf8')), privacy);
-    assert.deepEqual(
-      await fs.readFile(path.join(path.dirname(target), 'client.ovpn')),
-      f.profile.contents,
-    );
+    assert.deepEqual(await decryptedProfile(target), f.profile.contents);
     assert.deepEqual(JSON.parse(await fs.readFile(defaultPath, 'utf8')), defaults);
   }
   // Failed validation must not replace a previously prepared, valid build.

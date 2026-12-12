@@ -6,7 +6,9 @@ import { createTempDirectory } from '../lib/paths.mjs';
 import { runBuild } from '../build.mjs';
 import { parseOptions } from '../lib/build.mjs';
 import { compileRules } from '../update-routing-rules.mjs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { openProfiles, sealProfiles } from '../lib/config-crypto.mjs';
+const encryptionKey = randomBytes(32).toString('hex');
 
 test('editions isolate profiles and private rules with isolated staging directories', async (t) => {
   const root = await createTempDirectory('routing-editions-');
@@ -34,15 +36,23 @@ test('editions isolate profiles and private rules with isolated staging director
     await runBuild(['--platform', 'windows', '--prepare-only', '--edition', edition], {
       root,
       localSource: true,
+      encryptionKey,
     });
     const read = (file) =>
       fs.readFile(
         path.join(root, '.cache/work/windows', edition, 'source/resources', file),
         'utf8',
       );
+    assert.equal(await read('settings/client.ovpn'), '');
+    const archive = await read('settings/builtin.enc');
+    assert.doesNotMatch(
+      archive + (await read('settings/routing.json')),
+      /private\.corp|enterprise\.test|demo\.test/,
+    );
+    const { builtin, demo, routing } = openProfiles(encryptionKey, archive);
     return {
-      profile: await read('settings/client.ovpn'),
-      routing: JSON.parse(await read('settings/routing.json')),
+      profile: builtin,
+      routing: { ...routing, demo },
       features: JSON.parse(await read('settings/client-features.json')),
       domains: JSON.parse(await read('routing/cn.json')).domain,
     };
@@ -70,6 +80,7 @@ test('editions isolate profiles and private rules with isolated staging director
     await runBuild(['--platform', platform, '--prepare-only', '--edition=all', '--offline-rules'], {
       root,
       localSource: true,
+      encryptionKey,
     });
   }
   await write('custom-config/profiles/enterprise/routing-policy.json', '{"mode":"unrecognised"}');
@@ -80,4 +91,29 @@ test('routing database rejects corrupt or partial sources', () => {
   const revision = '1'.repeat(40);
   assert.throws(() => compileRules('changed', sha, '', '', revision), /checksum/);
   assert.throws(() => compileRules('test', sha, '', '', revision), /cn section/);
+});
+
+test('built-in bundle requires a master key and authenticates independent sections', () => {
+  const profile = Buffer.from('client\nremote gateway.invalid');
+  const settings = { edition: 'developer', demo: 'client\nremote demo.invalid' };
+  for (const missing of [undefined, '', 'xyz', 'a'.repeat(63)])
+    assert.throws(() => sealProfiles(missing, profile, settings), /CONFIG_ENCRYPTION_KEY/);
+  const a = sealProfiles(encryptionKey, profile, settings);
+  const b = sealProfiles(encryptionKey, profile, settings);
+  assert.notEqual(a.archive, b.archive);
+  assert.notDeepEqual(a.keys, b.keys);
+  assert.equal(a.keys.length, 96);
+  assert.ok(!a.keys.includes(Buffer.from(encryptionKey, 'hex')));
+  assert.throws(() => openProfiles(randomBytes(32).toString('hex'), a.archive), /authentication/);
+  for (const tamper of [
+    (v) => v.parts.pop(),
+    (v) => v.parts.reverse(),
+    (v) => v.v++,
+    (v) => (v.salt = 'x'),
+    (v) => (v.parts[0] = v.parts[1]),
+  ]) {
+    const v = JSON.parse(a.archive);
+    tamper(v);
+    assert.throws(() => openProfiles(encryptionKey, JSON.stringify(v)), /authentication/);
+  }
 });

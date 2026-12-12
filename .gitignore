@@ -54,3 +54,7 @@ CMakeCache.txt
 !/resources/settings/client.ovpn
 
 # package-lock.json and ui/src-tauri/Cargo.lock are intentional source inputs.
+
+# Generated built-in profile bundle and per-build runtime keys
+builtin.keys
+builtin.enc

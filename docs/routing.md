@@ -2,7 +2,7 @@
 
 ## 本地打包预配
 
-以普通员工版为例。目标是让指定的企业域名在中国大陆和海外都走企业网关，其他域名按员工所在地区分流。以下操作在仓库根目录执行，使用 Node.js 22 或更新版本，无需 GitHub Secrets。
+以普通员工版为例。目标是让指定的企业域名在中国大陆和海外都走企业网关，其他域名按员工所在地区分流。以下操作在仓库根目录执行，使用 Node.js 22 或更新版本，无需 GitHub Secrets。请先按[内置配置加密](building.md#内置配置加密)设置本地环境变量 `CONFIG_ENCRYPTION_KEY`。
 
 1. 创建 `custom-config/profiles/enterprise/`，将完整的企业连接配置放在该目录，命名为 `client.ovpn`。证书等外部文件的处理见[自定义构建配置](../custom-config/README.md)。
 2. 在同一目录新建 `routing-policy.json`，以 UTF-8 无 BOM 保存以下 JSON。示例使用保留域名，打包前请替换为企业实际域名。每个数组元素是一条规则，不要写协议、路径、通配符或行尾反斜杠。
@@ -21,10 +21,11 @@
 
 `location: "china"` 将中国大陆设为默认地区，无需公网 IP 查询服务。海外员工需在断开时切换为“海外及其他地区”，也可在构建时改为 `"overseas"`。需要自动识别时，请同时设置 `"auto"` 和有效的 `regionUrl`，详见[网络环境](#网络环境)。
 
-3. 先执行以下命令准备隔离源码。此步骤不编译、不连接网关。打开 `.cache/work/<平台>/employee/source/resources/settings/routing.json`，检查 `policies.builtin.forceVpn` 是否包含所填的规则。`<平台>` 在 Windows 上为 `windows`，在 Mac 上为 `macos`。
+3. 先执行以下命令准备隔离源码。此步骤不编译、不连接网关。下面以 Windows 为例，在同一终端验证加密包。Mac 上将路径中的 `windows` 换成 `macos`。验证通过时应列出 `builtin` 和 `routing` 两段。
 
 ```sh
 node build.mjs --edition employee --prepare-only
+node make/config-crypto.mjs verify .cache/work/windows/employee/source/resources/settings/builtin.enc
 ```
 
 4. 确认后执行正式打包命令，从 `build_dist/<平台>/employee/` 取安装包。修改预置文件后需重新打包并更新客户端，已安装的客户端不会读取本地构建目录。
@@ -33,7 +34,7 @@ node build.mjs --edition employee --prepare-only
 node build.mjs --edition employee
 ```
 
-**规则只绑定对应的内置配置。** 用户手动导入的配置即使与内置配置同名，也不会继承这些规则。单独执行 `node build.mjs` 不读取上述两个文件。内置配置与规则没有加密，请限制源码缓存和安装包的访问范围，不要公开提交或分发含私有资料的文件。
+**规则只绑定对应的内置配置。** 用户手动导入的配置即使与内置配置同名，也不会继承这些规则。单独执行 `node build.mjs` 不读取上述两个文件。内置配置与规则已加密，但客户端可自动解密，请限制源码缓存和安装包的访问范围，不要公开提交或分发含私有资料的文件。
 
 ## 选择发行版
 
@@ -61,7 +62,7 @@ custom-config/profiles/
 - `employee` 只需 `enterprise/client.ovpn`。省略企业策略时默认使用智能分流，未提供地区查询地址时需手动选择地区。员工只能调整智能模式下的网络环境。
 - `demo` 只需 `demo/client.ovpn`，始终按原始配置连接，忽略两个策略文件。
 - `developer` 和 `all` 需要两份内容不同的 `client.ovpn`。研发版分别读取两个目录中的可选策略。企业配置默认为智能分流，Demo 配置默认为原始模式。若给 Demo 单独预置分流规则，还需明确选择支持这些规则的模式。研发人员可以追加规则，保存时仍会保留管理员预置的 `forceVpn`。
-- 研发版可用 `node build.mjs --edition developer --prepare-only` 预检，在隔离源码的 `resources/settings/routing.json` 中分别核对 `policies.builtin` 和 `policies.demo`。该文件还含 Demo 连接配置原文，请勿粘贴到工单或公开日志。
+- 研发版可用 `node build.mjs --edition developer --prepare-only` 预检，再对相应的 `developer/source/resources/settings/builtin.enc` 执行 `verify`。应显示 `builtin`、`routing`、`demo` 三段。需要核对具体规则时，按[管理员离线排查](building.md#内置配置加密)解密并查看 `routing.policies.builtin` 和 `routing.policies.demo`。隔离目录的 `routing.json` 只保留空策略占位。
 
 `--prepare-only` 只准备源码，无需连接企业网关。准备结果保存在 `.cache/work/<平台>/<版本>/source`，安装包在 `build_dist/<平台>/<版本>/`。这些目录包含私有资料，应限制访问。三个版本共用应用标识，适合分别分发给不同人员。实际访问权限仍由服务端控制。
 

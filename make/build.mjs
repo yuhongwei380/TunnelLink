@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import path from 'node:path';
+import { masterKey } from './lib/config-crypto.mjs';
 import { readEdition } from './lib/editions.mjs';
 import { updateRules } from './update-routing-rules.mjs';
 import fs from 'node:fs/promises';
@@ -39,7 +40,7 @@ const help = `Usage: node build.mjs [options]
 The installer selects the OS, prepares dependencies, copies the current source
 into an isolated build cache, reuses verified engine/dependency/compiler caches,
 replaces the private profile, and builds an
-installer. Node.js 22+ is required.
+installer. Node.js 22+ is required. Built-in profiles require CONFIG_ENCRYPTION_KEY (64 hex characters).
 Windows packages must be built on Windows; macOS packages on macOS.
 Relative --profile paths are resolved from the current working directory.
 Source: .cache/work/<platform>/source; installers: build_dist/<platform>/ — each build
@@ -47,8 +48,15 @@ replaces the previous installers there; no installer copy is left in the cache.`
 
 export async function runBuild(
   args = [],
-  { root = projectRoot, prepareEnvironment, localSource = false } = {},
+  {
+    root = projectRoot,
+    prepareEnvironment,
+    localSource = false,
+    encryptionKey = process.env.CONFIG_ENCRYPTION_KEY,
+  } = {},
 ) {
+  // Do not forward the master to dependency installers, Cargo, or packaging tools.
+  delete process.env.CONFIG_ENCRYPTION_KEY;
   const options = parseOptions(args);
   if (options.help) {
     console.log(help);
@@ -72,7 +80,12 @@ export async function runBuild(
         v !== '--update-rules',
     );
     for (const edition of ['employee', 'demo', 'developer'])
-      await runBuild([...common, '--edition', edition], { root, prepareEnvironment, localSource });
+      await runBuild([...common, '--edition', edition], {
+        root,
+        prepareEnvironment,
+        localSource,
+        encryptionKey,
+      });
     return;
   }
   const edition = options.edition ? await readEdition(root, options.edition) : null;
@@ -89,6 +102,7 @@ export async function runBuild(
           path.resolve(options.profile ?? path.join(root, 'custom-config/client.ovpn')),
         )
       : { contents: Buffer.alloc(0), sha256: null });
+  if (localSource && features.builtinProfile.enabled) masterKey(encryptionKey).fill(0);
   const branding = localSource
     ? await readBranding(path.join(root, 'custom-config/app-branding.json'))
     : null;
@@ -113,6 +127,7 @@ export async function runBuild(
           logPrivacy,
           features,
           routing: edition?.routing,
+          encryptionKey,
         })
       : await prepareSource({ root, platform, upstream, profile });
     if (!localSource)
@@ -123,7 +138,7 @@ export async function runBuild(
     prepared.clientFeatures = features;
     prepared.edition = options.edition;
     console.log(
-      `Source ready: ${prepared.sourceDir}\nSource revision: ${upstream.commit}\nPrivate profile replaced: resources/settings/client.ovpn`,
+      `Source ready: ${prepared.sourceDir}\nSource revision: ${upstream.commit}\nProfile preparation complete.`,
     );
     if (options.prepareOnly) {
       console.log('Preparation completed. No compiler or packaging tools were invoked.');

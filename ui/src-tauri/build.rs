@@ -44,13 +44,27 @@ fn main() {
         builtin || import,
         "At least one profile feature must be enabled"
     );
-    let contents = if builtin {
-        std::fs::read_to_string(profile).expect("Missing built-in profile")
-    } else {
-        String::new()
-    };
+    println!("cargo:rustc-check-cfg=cfg(tl_builtin)");
+    assert!(
+        std::fs::metadata(profile)
+            .expect("Missing profile placeholder")
+            .len()
+            == 0,
+        "Plaintext profiles are not supported. Use node build.mjs."
+    );
+    if builtin {
+        for filename in ["builtin.enc", "builtin.keys"] {
+            let path = format!("../../resources/settings/{filename}");
+            println!("cargo:rerun-if-changed={path}");
+            assert!(
+                std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0),
+                "Missing encrypted profile. Use node build.mjs with CONFIG_ENCRYPTION_KEY."
+            );
+        }
+        println!("cargo:rustc-cfg=tl_builtin");
+    }
     let generated = format!(
-        "pub const FEATURES: &str = {raw:?};\npub const BUILTIN: &str = {contents:?};\npub const BUILTIN_LOG_PRIVACY: bool = {builtin_privacy};\n"
+        "pub const FEATURES: &str = {raw:?};\npub const BUILTIN_LOG_PRIVACY: bool = {builtin_privacy};\n"
     );
     std::fs::write(
         std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("client_features.rs"),

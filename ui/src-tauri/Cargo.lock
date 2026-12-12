@@ -2482,6 +2482,7 @@ dependencies = [
  "rcgen",
  "regex",
  "rfd",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

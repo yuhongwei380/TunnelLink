@@ -1,6 +1,6 @@
 {
   "builtinProfile": {
-    "enabled": true,
+    "enabled": false,
     "displayName": "Internal Tunnel",
     "description": ""
   },

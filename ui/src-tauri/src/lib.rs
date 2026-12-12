@@ -1,3 +1,5 @@
+#[cfg(any(tl_builtin, test))]
+mod config_crypto;
 mod credentials;
 mod log_privacy;
 #[cfg(test)]

@@ -50,9 +50,22 @@ test('pure import builds do not need private profiles and erase staged built-in 
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   await fs.mkdir(path.join(root, 'resources/settings'), { recursive: true });
   await fs.writeFile(path.join(root, 'resources/settings/client.ovpn'), 'PRIVATE-BUILTIN-MARKER');
-  const options = { root, localSource: true };
-  await runBuild(['--platform=windows', '--prepare-only', '--builtin-profile=disabled'], options);
+  const options = { root, localSource: true, encryptionKey: '' };
   const source = path.join(root, '.cache/work/windows/source/resources/settings');
+  const input = path.join(root, 'resources/settings/client.ovpn');
+  const args = [
+    '--platform=windows',
+    '--prepare-only',
+    '--builtin-profile=enabled',
+    '--profile',
+    input,
+  ];
+  await assert.rejects(runBuild(args, options), /CONFIG_ENCRYPTION_KEY/);
+  await runBuild(args, { ...options, encryptionKey: '1a'.repeat(32) });
+  for (const file of ['builtin.enc', 'builtin.keys']) await fs.access(path.join(source, file));
+  await runBuild(['--platform=windows', '--prepare-only', '--builtin-profile=disabled'], options);
+  for (const file of ['builtin.enc', 'builtin.keys'])
+    await assert.rejects(fs.access(path.join(source, file)), { code: 'ENOENT' });
   assert.equal(await fs.readFile(path.join(source, 'client.ovpn'), 'utf8'), '');
   assert.equal(
     JSON.parse(await fs.readFile(path.join(source, 'client-features.json'), 'utf8')).builtinProfile
